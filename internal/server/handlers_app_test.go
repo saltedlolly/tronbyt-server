@@ -73,6 +73,162 @@ func TestHandleAddAppPost(t *testing.T) {
 	}
 }
 
+func TestHandleCommunityAppInstallGet(t *testing.T) {
+	s := newTestServer(t)
+	user := data.User{
+		Username: "testuser",
+		Devices: []data.Device{
+			{ID: "kitchen", Name: "Kitchen", Username: "testuser"},
+			{ID: "office", Name: "Office", Username: "testuser"},
+		},
+	}
+	s.systemAppsCache = []apps.AppMetadata{{
+		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams", Summary: "Solar visualisation"},
+		Path:     "system-apps/apps/solarbeams",
+		Preview:  "solarbeams/solarbeams.webp",
+	}}
+
+	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+	req.SetPathValue("app", "solarbeams")
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	rr := httptest.NewRecorder()
+
+	s.handleCommunityAppInstallGet(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "Solar Beams")
+	assert.Contains(t, rr.Body.String(), "Kitchen")
+	assert.Contains(t, rr.Body.String(), "Office")
+	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams")
+	assert.Contains(t, rr.Body.String(), "to which device?")
+}
+
+func TestHandleCommunityAppInstallGetAutoSubmitsForOneDevice(t *testing.T) {
+	s := newTestServer(t)
+	user := data.User{
+		Username: "testuser",
+		Devices:  []data.Device{{ID: "kitchen", Name: "Kitchen", Username: "testuser"}},
+	}
+	s.systemAppsCache = []apps.AppMetadata{{
+		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
+		Path:     "system-apps/apps/solarbeams",
+	}}
+
+	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+	req.SetPathValue("app", "solarbeams")
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	rr := httptest.NewRecorder()
+
+	s.handleCommunityAppInstallGet(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), `id="install-community-app"`)
+	assert.Contains(t, rr.Body.String(), `name="device_id" value="kitchen"`)
+	assert.Contains(t, rr.Body.String(), `.requestSubmit()`)
+
+	var count int64
+	require.NoError(t, s.DB.Model(&data.App{}).Count(&count).Error)
+	assert.Zero(t, count, "GET must not create the app before the form POST")
+}
+
+func TestHandleAppsViewerVerification(t *testing.T) {
+	s := newTestServer(t)
+
+	t.Run("returns a postMessage page for a valid request", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/verify?origin=https%3A%2F%2Ftronbyt.github.io&nonce=0123456789abcdef", nil)
+		rr := httptest.NewRecorder()
+
+		s.handleAppsViewerVerification(rr, req)
+
+		require.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
+		assert.Contains(t, rr.Body.String(), "tronbyt-server-verified")
+		assert.Contains(t, rr.Body.String(), "0123456789abcdef")
+		assert.Contains(t, rr.Body.String(), "https://tronbyt.github.io")
+	})
+
+	t.Run("rejects an unsafe viewer origin", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/verify?origin=javascript%3Aalert%281%29&nonce=0123456789abcdef", nil)
+		rr := httptest.NewRecorder()
+
+		s.handleAppsViewerVerification(rr, req)
+
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+	})
+}
+
+func TestHandleCommunityAppInstallPost(t *testing.T) {
+	s := newTestServer(t)
+	user := data.User{Username: "testuser"}
+	require.NoError(t, s.DB.Create(&user).Error)
+	device := data.Device{ID: "kitchen", Name: "Kitchen", Username: user.Username}
+	require.NoError(t, s.DB.Create(&device).Error)
+	user.Devices = []data.Device{device}
+	s.systemAppsCache = []apps.AppMetadata{{
+		Manifest: apps.Manifest{
+			ID:                  "solar-beams",
+			Name:                "Solar Beams",
+			RecommendedInterval: 5,
+		},
+		Path: "system-apps/apps/solarbeams",
+	}}
+
+	form := url.Values{"device_id": {device.ID}}
+	req := httptest.NewRequest(http.MethodPost, "/install/community/solarbeams", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetPathValue("app", "solarbeams")
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	rr := httptest.NewRecorder()
+
+	s.handleCommunityAppInstallPost(rr, req)
+
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	assert.Regexp(t, `^/devices/kitchen/[0-9]+/config\?delete_on_cancel=true$`, rr.Header().Get("Location"))
+
+	var installed data.App
+	require.NoError(t, s.DB.Where("device_id = ?", device.ID).First(&installed).Error)
+	assert.Equal(t, "solar-beams", installed.Name)
+	assert.Equal(t, 5, installed.UInterval)
+	require.NotNil(t, installed.Path)
+	assert.Equal(t, "system-apps/apps/solarbeams", *installed.Path)
+}
+
+func TestHandleCommunityAppInstallRejectsUnknownAppAndDevice(t *testing.T) {
+	s := newTestServer(t)
+	user := data.User{
+		Username: "testuser",
+		Devices:  []data.Device{{ID: "kitchen", Username: "testuser"}},
+	}
+	s.systemAppsCache = []apps.AppMetadata{{
+		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
+		Path:     "system-apps/apps/solarbeams",
+	}}
+
+	t.Run("unknown app", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/install/community/unknown", nil)
+		req.SetPathValue("app", "unknown")
+		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+		rr := httptest.NewRecorder()
+
+		s.handleCommunityAppInstallGet(rr, req)
+
+		assert.Equal(t, http.StatusNotFound, rr.Code)
+	})
+
+	t.Run("device belonging to another user", func(t *testing.T) {
+		form := url.Values{"device_id": {"someone-elses-device"}}
+		req := httptest.NewRequest(http.MethodPost, "/install/community/solarbeams", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetPathValue("app", "solarbeams")
+		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+		rr := httptest.NewRecorder()
+
+		s.handleCommunityAppInstallPost(rr, req)
+
+		assert.Equal(t, http.StatusNotFound, rr.Code)
+	})
+}
+
 func TestHandleConfigAppPost(t *testing.T) {
 	s := newTestServer(t)
 

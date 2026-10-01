@@ -121,6 +121,7 @@ type TemplateData struct {
 	ReadOnly                  bool   // Indicate if the view should be read-only
 	Partial                   string
 	SettingsSection           string
+	InstallAppSlug            string
 
 	// OIDC Support
 	OIDCEnabled          bool

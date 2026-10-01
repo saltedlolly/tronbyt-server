@@ -1,0 +1,42 @@
+.install-app-preview {
+  align-items: center;
+  display: flex;
+  gap: 20px;
+}
+
+.install-app-preview img {
+  background: #111;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  image-rendering: pixelated;
+  max-width: 256px;
+  width: 40%;
+}
+
+.install-app-preview h2,
+.install-app-preview p {
+  margin-bottom: 8px;
+  margin-top: 0;
+}
+
+.install-device-question {
+  border-top: 1px solid var(--border-color);
+  margin-top: 20px;
+  padding-top: 20px;
+}
+
+.install-progress-card {
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .install-app-preview {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .install-app-preview img {
+    max-width: 100%;
+    width: 100%;
+  }
+}

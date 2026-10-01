@@ -83,6 +83,7 @@ var templateFiles = map[string]string{
 	"settings_admin":   "settings/admin.html",
 	"create":           "manager/create.html",
 	"addapp":           "manager/addapp.html",
+	"installapp":       "manager/installapp.html",
 	"configapp":        "manager/configapp.html",
 	"uploadapp":        "manager/uploadapp.html",
 	"firmware":         "manager/firmware.html",
@@ -307,6 +308,9 @@ func (s *Server) routes() {
 
 	s.Router.HandleFunc("GET /devices/{id}/addapp", s.RequireLogin(s.RequireDevice(s.handleAddAppGet)))
 	s.Router.HandleFunc("POST /devices/{id}/addapp", s.RequireLogin(s.RequireDevice(s.handleAddAppPost)))
+	s.Router.HandleFunc("GET /integrations/apps-viewer/verify", s.RequireLogin(s.handleAppsViewerVerification))
+	s.Router.HandleFunc("GET /install/community/{app}", s.RequireLogin(s.handleCommunityAppInstallGet))
+	s.Router.HandleFunc("POST /install/community/{app}", s.RequireLogin(s.handleCommunityAppInstallPost))
 
 	s.Router.HandleFunc("POST /devices/{id}/{iname}/delete", s.RequireLogin(s.RequireDevice(s.RequireApp(s.handleDeleteApp))))
 	s.Router.HandleFunc("GET /devices/{id}/{iname}/config", s.RequireLogin(s.RequireDevice(s.RequireApp(s.handleConfigAppGet))))

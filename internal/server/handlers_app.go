@@ -12,6 +12,7 @@ import (
 	"maps"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -153,6 +154,128 @@ func (s *Server) handleAddAppPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	displayTime, _ := strconv.Atoi(displayTimeStr)
+	s.addAppToDevice(w, r, user, device, appName, appPath, notes, uinterval, displayTime)
+}
+
+func (s *Server) communityAppByFolder(folder string) *apps.AppMetadata {
+	if folder == "" || filepath.Base(folder) != folder || folder == "." {
+		return nil
+	}
+
+	for _, app := range s.ListSystemApps() {
+		if filepath.Base(app.Path) == folder {
+			matched := app
+			return &matched
+		}
+	}
+
+	return nil
+}
+
+func deviceOwnedByUser(user *data.User, id string) *data.Device {
+	for i := range user.Devices {
+		if user.Devices[i].ID == id {
+			return &user.Devices[i]
+		}
+	}
+
+	return nil
+}
+
+var appsViewerVerificationPage = template.Must(template.New("apps-viewer-verification").Parse(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Tronbyt Server connected</title></head>
+<body>
+<p>Tronbyt Server connection confirmed. You can close this window.</p>
+<script>
+if (window.opener) {
+  window.opener.postMessage({type: "tronbyt-server-verified", nonce: {{.Nonce}}}, {{.Origin}});
+  window.close();
+}
+</script>
+</body>
+</html>`))
+
+var appsViewerNoncePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+
+func appsViewerOrigin(raw string) (string, bool) {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
+		return "", false
+	}
+	if (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", false
+	}
+	return parsed.Scheme + "://" + parsed.Host, true
+}
+
+func (s *Server) handleAppsViewerVerification(w http.ResponseWriter, r *http.Request) {
+	origin, validOrigin := appsViewerOrigin(r.URL.Query().Get("origin"))
+	nonce := r.URL.Query().Get("nonce")
+	if !validOrigin || !appsViewerNoncePattern.MatchString(nonce) {
+		http.Error(w, "Invalid verification request", http.StatusBadRequest)
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if err := appsViewerVerificationPage.Execute(w, struct {
+		Origin string
+		Nonce  string
+	}{Origin: origin, Nonce: nonce}); err != nil {
+		slog.Error("Failed to render apps viewer verification", "error", err)
+	}
+}
+
+func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Request) {
+	user := GetUser(r)
+	appSlug := r.PathValue("app")
+	app := s.communityAppByFolder(appSlug)
+	if app == nil {
+		http.Error(w, "Community app not found on this server", http.StatusNotFound)
+		return
+	}
+	if app.Broken {
+		http.Error(w, "This community app is currently marked as broken", http.StatusConflict)
+		return
+	}
+
+	s.renderTemplate(w, r, "installapp", TemplateData{
+		User:           user,
+		Devices:        user.Devices,
+		AppMetadata:    app,
+		InstallAppSlug: appSlug,
+	})
+}
+
+func (s *Server) handleCommunityAppInstallPost(w http.ResponseWriter, r *http.Request) {
+	user := GetUser(r)
+	app := s.communityAppByFolder(r.PathValue("app"))
+	if app == nil {
+		http.Error(w, "Community app not found on this server", http.StatusNotFound)
+		return
+	}
+	if app.Broken {
+		http.Error(w, "This community app is currently marked as broken", http.StatusConflict)
+		return
+	}
+
+	device := deviceOwnedByUser(user, r.FormValue("device_id"))
+	if device == nil {
+		http.Error(w, "Device not found", http.StatusNotFound)
+		return
+	}
+
+	uinterval := app.RecommendedInterval
+	if uinterval <= 0 {
+		uinterval = 10
+	}
+
+	s.addAppToDevice(w, r, user, device, app.ID, app.Path, "", uinterval, 0)
+}
+
+func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *data.User, device *data.Device, appName, appPath, notes string, uinterval, displayTime int) {
 
 	// Construct source path
 	realPath, err := securejoin.SecureJoin(s.DataDir, appPath)

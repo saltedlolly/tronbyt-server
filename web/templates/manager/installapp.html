@@ -1,0 +1,67 @@
+{{ define "installapp" }}
+{{ template "base" . }}
+{{ end }}
+{{ define "title" }}{{ t .Localizer "Add to Tronbyt" }}{{ end }}
+{{ define "header" }}
+<link rel="stylesheet" href="/static/css/installapp.css">
+<h1>{{ t .Localizer "Add to Tronbyt" }}</h1>
+{{ end }}
+{{ define "content" }}
+<div class="settings-page">
+    {{ if eq (len .Devices) 1 }}
+    {{ $device := index .Devices 0 }}
+    <section class="settings-card install-progress-card">
+        <div class="settings-card-header">
+            <p class="settings-eyebrow">{{ t .Localizer "Community App" }}</p>
+            <h2>{{ t .Localizer "Adding" }} {{ .AppMetadata.Name }} {{ t .Localizer "to" }} {{ $device.Name }}…</h2>
+            <p>{{ t .Localizer "The app configuration will open automatically." }}</p>
+        </div>
+        <form id="install-community-app" method="post" action="/install/community/{{ .InstallAppSlug }}">
+            <input type="hidden" name="device_id" value="{{ $device.ID }}">
+            <noscript>
+                <button type="submit" class="w3-button w3-green">{{ t .Localizer "Continue" }}</button>
+            </noscript>
+        </form>
+        <script>document.getElementById('install-community-app').requestSubmit();</script>
+    </section>
+    {{ else }}
+    <section class="settings-card install-chooser-card">
+        <div class="install-app-preview">
+            {{ if .AppMetadata.Preview }}
+            <img src="/preview/app/{{ .AppMetadata.ID }}" alt="{{ .AppMetadata.Name }} preview">
+            {{ end }}
+            <div>
+                <p class="settings-eyebrow">{{ t .Localizer "Community App" }}</p>
+                <h2>{{ .AppMetadata.Name }}</h2>
+                {{ if .AppMetadata.Summary }}
+                <p>{{ .AppMetadata.Summary }}</p>
+                {{ end }}
+            </div>
+        </div>
+
+        {{ if .Devices }}
+        <div class="settings-card-header install-device-question">
+            <h2>{{ t .Localizer "Add" }} {{ .AppMetadata.Name }} {{ t .Localizer "to which device?" }}</h2>
+            <p>{{ t .Localizer "Choose the device where you want to install this app." }}</p>
+        </div>
+        <form method="post" action="/install/community/{{ .InstallAppSlug }}">
+            <div class="settings-actions">
+                {{ range .Devices }}
+                <button type="submit" name="device_id" value="{{ .ID }}" class="w3-button w3-green">
+                    <i class="fa-solid fa-display" aria-hidden="true"></i> {{ t $.Localizer "Add to" }} {{ .Name }}
+                </button>
+                {{ end }}
+            </div>
+        </form>
+        {{ else }}
+        <p>{{ t .Localizer "You need to create a device before adding an app." }}</p>
+        <div class="settings-actions">
+            <a href="/devices/create" class="w3-button w3-green">
+                <i class="fa-solid fa-circle-plus" aria-hidden="true"></i> {{ t .Localizer "Create Device" }}
+            </a>
+        </div>
+        {{ end }}
+    </section>
+    {{ end }}
+</div>
+{{ end }}
