@@ -43,6 +43,37 @@ type ShowFullAnimationOption struct {
 	Name  string
 }
 
+const postLoginRedirectSessionKey = "post_login_redirect"
+
+func safeLocalRedirect(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(parsed.Path, "/") || strings.HasPrefix(raw, "//") {
+		return "/"
+	}
+	return parsed.RequestURI()
+}
+
+func (s *Server) rememberLoginReturn(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		session, _ := s.Store.Get(r, "session-name")
+		if _, loggedIn := session.Values["username"].(string); !loggedIn {
+			session.Values[postLoginRedirectSessionKey] = safeLocalRedirect(r.URL.RequestURI())
+			if err := s.saveSession(w, r, session); err != nil {
+				slog.Error("Failed to save post-login redirect", "error", err)
+				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+func consumePostLoginRedirect(session *sessions.Session) string {
+	redirectTo, _ := session.Values[postLoginRedirectSessionKey].(string)
+	delete(session.Values, postLoginRedirectSessionKey)
+	return safeLocalRedirect(redirectTo)
+}
+
 type DeviceTypeOption struct {
 	Value data.DeviceType
 	Label string

@@ -182,50 +182,39 @@ func deviceOwnedByUser(user *data.User, id string) *data.Device {
 	return nil
 }
 
-var appsViewerVerificationPage = template.Must(template.New("apps-viewer-verification").Parse(`<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><title>Tronbyt Server connected</title></head>
-<body>
-<p>Tronbyt Server connection confirmed. You can close this window.</p>
-<script>
-if (window.opener) {
-  window.opener.postMessage({type: "tronbyt-server-verified", nonce: {{.Nonce}}}, {{.Origin}});
-  window.close();
-}
-</script>
-</body>
-</html>`))
+var appsViewerStatePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 
-var appsViewerNoncePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+func (s *Server) appsViewerCallbackURL(state string) (string, error) {
+	callback, err := url.Parse(s.Config.AppsViewerURL)
+	if err != nil || (callback.Scheme != "http" && callback.Scheme != "https") || callback.Host == "" || callback.User != nil {
+		return "", fmt.Errorf("invalid APPS_VIEWER_URL")
+	}
 
-func appsViewerOrigin(raw string) (string, bool) {
-	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
-		return "", false
-	}
-	if (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", false
-	}
-	return parsed.Scheme + "://" + parsed.Host, true
+	query := callback.Query()
+	query.Set("tronbyt_connection", "confirmed")
+	query.Set("state", state)
+	callback.RawQuery = query.Encode()
+	callback.Fragment = ""
+	return callback.String(), nil
 }
 
-func (s *Server) handleAppsViewerVerification(w http.ResponseWriter, r *http.Request) {
-	origin, validOrigin := appsViewerOrigin(r.URL.Query().Get("origin"))
-	nonce := r.URL.Query().Get("nonce")
-	if !validOrigin || !appsViewerNoncePattern.MatchString(nonce) {
-		http.Error(w, "Invalid verification request", http.StatusBadRequest)
+func (s *Server) handleAppsViewerConnection(w http.ResponseWriter, r *http.Request) {
+	state := r.URL.Query().Get("state")
+	if !appsViewerStatePattern.MatchString(state) {
+		http.Error(w, "Invalid connection request", http.StatusBadRequest)
+		return
+	}
+
+	callback, err := s.appsViewerCallbackURL(state)
+	if err != nil {
+		slog.Error("Invalid App Viewer callback configuration", "error", err)
+		http.Error(w, "App Viewer connection is not configured", http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	if err := appsViewerVerificationPage.Execute(w, struct {
-		Origin string
-		Nonce  string
-	}{Origin: origin, Nonce: nonce}); err != nil {
-		slog.Error("Failed to render apps viewer verification", "error", err)
-	}
+	http.Redirect(w, r, callback, http.StatusSeeOther)
 }
 
 func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Request) {

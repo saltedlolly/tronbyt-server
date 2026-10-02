@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"tronbyt-server/internal/apps"
+	"tronbyt-server/internal/auth"
 	"tronbyt-server/internal/data"
 
 	"github.com/stretchr/testify/assert"
@@ -131,30 +133,71 @@ func TestHandleCommunityAppInstallGetAutoSubmitsForOneDevice(t *testing.T) {
 	assert.Zero(t, count, "GET must not create the app before the form POST")
 }
 
-func TestHandleAppsViewerVerification(t *testing.T) {
+func TestHandleAppsViewerConnection(t *testing.T) {
 	s := newTestServer(t)
+	s.Config.AppsViewerURL = "https://viewer.example/apps/"
 
-	t.Run("returns a postMessage page for a valid request", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/verify?origin=https%3A%2F%2Ftronbyt.github.io&nonce=0123456789abcdef", nil)
+	t.Run("redirects a valid request to the configured viewer", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?state=0123456789abcdef", nil)
 		rr := httptest.NewRecorder()
 
-		s.handleAppsViewerVerification(rr, req)
+		s.handleAppsViewerConnection(rr, req)
 
-		require.Equal(t, http.StatusOK, rr.Code)
+		require.Equal(t, http.StatusSeeOther, rr.Code)
 		assert.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
-		assert.Contains(t, rr.Body.String(), "tronbyt-server-verified")
-		assert.Contains(t, rr.Body.String(), "0123456789abcdef")
-		assert.Contains(t, rr.Body.String(), "https://tronbyt.github.io")
+		assert.Equal(t, "https://viewer.example/apps/?state=0123456789abcdef&tronbyt_connection=confirmed", rr.Header().Get("Location"))
 	})
 
-	t.Run("rejects an unsafe viewer origin", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/verify?origin=javascript%3Aalert%281%29&nonce=0123456789abcdef", nil)
+	t.Run("rejects an invalid state", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?state=too-short", nil)
 		rr := httptest.NewRecorder()
 
-		s.handleAppsViewerVerification(rr, req)
+		s.handleAppsViewerConnection(rr, req)
 
 		assert.Equal(t, http.StatusBadRequest, rr.Code)
 	})
+}
+
+func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
+	s := newTestServer(t)
+	s.Config.AppsViewerURL = "https://viewer.example/apps/"
+	passwordHash, err := auth.HashPassword("correct horse battery staple")
+	require.NoError(t, err)
+	require.NoError(t, s.DB.Create(&data.User{Username: "testuser", Password: passwordHash}).Error)
+
+	testServer := httptest.NewServer(s)
+	t.Cleanup(testServer.Close)
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	client := &http.Client{
+		Jar: jar,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	connectPath := "/integrations/apps-viewer/connect?state=0123456789abcdef"
+	response, err := client.Get(testServer.URL + connectPath)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusSeeOther, response.StatusCode)
+	assert.Equal(t, "/auth/login", response.Header.Get("Location"))
+
+	form := url.Values{
+		"username": {"testuser"},
+		"password": {"correct horse battery staple"},
+	}
+	response, err = client.PostForm(testServer.URL+"/auth/login", form)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusSeeOther, response.StatusCode)
+	assert.Equal(t, connectPath, response.Header.Get("Location"))
+
+	response, err = client.Get(testServer.URL + connectPath)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusSeeOther, response.StatusCode)
+	assert.Equal(t, "https://viewer.example/apps/?state=0123456789abcdef&tronbyt_connection=confirmed", response.Header.Get("Location"))
 }
 
 func TestHandleCommunityAppInstallPost(t *testing.T) {
