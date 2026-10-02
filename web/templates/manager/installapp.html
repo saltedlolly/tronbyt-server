@@ -50,6 +50,20 @@
                         <dd>{{ .AppMetadata.Desc }}</dd>
                     </div>
                     {{ end }}
+                    <div>
+                        <dt>{{ t .Localizer "Supported displays" }}</dt>
+                        <dd class="install-app-capabilities">
+                            <span>64&times;32</span>
+                            {{ if .AppMetadata.Supports2x }}<span>128&times;64 (2&times;)</span>{{ end }}
+                            {{ if .AppMetadata.Supports64x64 }}<span>64&times;64</span>{{ end }}
+                        </dd>
+                    </div>
+                    {{ if .InstallAppUpdated }}
+                    <div>
+                        <dt>{{ t .Localizer "Last updated" }}</dt>
+                        <dd><time datetime="{{ .AppMetadata.Updated }}">{{ .InstallAppUpdated }}</time></dd>
+                    </div>
+                    {{ end }}
                 </dl>
             </div>
         </div>

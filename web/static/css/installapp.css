@@ -47,6 +47,19 @@
   white-space: pre-line;
 }
 
+.install-app-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.install-app-capabilities span {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 3px 8px;
+}
+
 .install-device-question {
   border-top: 1px solid var(--border-color);
   margin-top: 20px;

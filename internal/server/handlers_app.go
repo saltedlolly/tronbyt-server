@@ -239,11 +239,28 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 	}
 
 	s.renderTemplate(w, r, "installapp", TemplateData{
-		User:           user,
-		Devices:        user.Devices,
-		AppMetadata:    app,
-		InstallAppSlug: appSlug,
+		User:              user,
+		Devices:           user.Devices,
+		AppMetadata:       app,
+		InstallAppSlug:    appSlug,
+		InstallAppUpdated: formatManifestDate(app.Updated),
 	})
+}
+
+func formatManifestDate(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02", "2006-01-02 15:04"} {
+		parsed, err := time.Parse(layout, value)
+		if err == nil {
+			return parsed.Format("2 January 2006")
+		}
+	}
+
+	return value
 }
 
 func (s *Server) handleCommunityAppInstallPost(w http.ResponseWriter, r *http.Request) {

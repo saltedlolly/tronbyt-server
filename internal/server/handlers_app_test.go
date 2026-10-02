@@ -86,11 +86,14 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	}
 	s.systemAppsCache = []apps.AppMetadata{{
 		Manifest: apps.Manifest{
-			ID:      "solar-beams",
-			Name:    "Solar Beams",
-			Author:  "brombromb",
-			Summary: "Solar visualisation",
-			Desc:    "Kinetic visualisation of sunlight.",
+			ID:            "solar-beams",
+			Name:          "Solar Beams",
+			Author:        "brombromb",
+			Summary:       "Solar visualisation",
+			Desc:          "Kinetic visualisation of sunlight.",
+			Supports2x:    true,
+			Supports64x64: true,
+			Updated:       "2026-05-15T00:04:16Z",
 		},
 		Path:    "system-apps/apps/solarbeams",
 		Preview: "solarbeams/solarbeams.webp",
@@ -108,12 +111,41 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "brombromb")
 	assert.Contains(t, rr.Body.String(), "Solar visualisation")
 	assert.Contains(t, rr.Body.String(), "Kinetic visualisation of sunlight.")
+	assert.Contains(t, rr.Body.String(), "64&times;32")
+	assert.Contains(t, rr.Body.String(), "128&times;64 (2&times;)")
+	assert.Contains(t, rr.Body.String(), "64&times;64")
+	assert.Contains(t, rr.Body.String(), "15 May 2026")
+	assert.NotContains(t, rr.Body.String(), "2026-05-15T00:04:16Z</time>")
 	assert.Contains(t, rr.Body.String(), "Kitchen")
 	assert.Contains(t, rr.Body.String(), "Office")
 	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams")
 	assert.Contains(t, rr.Body.String(), "Add to which device?")
 	assert.NotContains(t, rr.Body.String(), "Add Solar Beams to which device?")
 	assert.NotContains(t, rr.Body.String(), "Community App")
+}
+
+func TestFormatManifestDate(t *testing.T) {
+	tests := map[string]string{
+		"RFC 3339":       "2026-05-15T00:04:16Z",
+		"date only":      "2026-05-15",
+		"date and time":  "2026-05-15 13:45",
+		"empty":          "",
+		"unknown format": "May 2026",
+	}
+
+	want := map[string]string{
+		"RFC 3339":       "15 May 2026",
+		"date only":      "15 May 2026",
+		"date and time":  "15 May 2026",
+		"empty":          "",
+		"unknown format": "May 2026",
+	}
+
+	for name, input := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, want[name], formatManifestDate(input))
+		})
+	}
 }
 
 func TestHandleCommunityAppInstallGetWithoutDevicesOffersDeviceCreation(t *testing.T) {

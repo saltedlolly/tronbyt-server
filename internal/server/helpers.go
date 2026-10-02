@@ -153,6 +153,7 @@ type TemplateData struct {
 	Partial                   string
 	SettingsSection           string
 	InstallAppSlug            string
+	InstallAppUpdated         string
 
 	// OIDC Support
 	OIDCEnabled          bool
