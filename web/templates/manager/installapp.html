@@ -12,7 +12,6 @@
     {{ $device := index .Devices 0 }}
     <section class="settings-card install-progress-card">
         <div class="settings-card-header">
-            <p class="settings-eyebrow">{{ t .Localizer "Community App" }}</p>
             <h2>{{ t .Localizer "Adding" }} {{ .AppMetadata.Name }} {{ t .Localizer "to" }} {{ $device.Name }}…</h2>
             <p>{{ t .Localizer "The app configuration will open automatically." }}</p>
         </div>
@@ -30,18 +29,34 @@
             {{ if .AppMetadata.Preview }}
             <img src="/preview/app/{{ .AppMetadata.ID }}" alt="{{ .AppMetadata.Name }} preview">
             {{ end }}
-            <div>
-                <p class="settings-eyebrow">{{ t .Localizer "Community App" }}</p>
+            <div class="install-app-details">
                 <h2>{{ .AppMetadata.Name }}</h2>
-                {{ if .AppMetadata.Summary }}
-                <p>{{ .AppMetadata.Summary }}</p>
-                {{ end }}
+                <dl class="install-app-metadata">
+                    {{ if .AppMetadata.Author }}
+                    <div>
+                        <dt>{{ t .Localizer "Author" }}</dt>
+                        <dd>{{ .AppMetadata.Author }}</dd>
+                    </div>
+                    {{ end }}
+                    {{ if .AppMetadata.Summary }}
+                    <div>
+                        <dt>{{ t .Localizer "Summary" }}</dt>
+                        <dd>{{ .AppMetadata.Summary }}</dd>
+                    </div>
+                    {{ end }}
+                    {{ if .AppMetadata.Desc }}
+                    <div>
+                        <dt>{{ t .Localizer "Description" }}</dt>
+                        <dd>{{ .AppMetadata.Desc }}</dd>
+                    </div>
+                    {{ end }}
+                </dl>
             </div>
         </div>
 
         {{ if .Devices }}
         <div class="settings-card-header install-device-question">
-            <h2>{{ t .Localizer "Add" }} {{ .AppMetadata.Name }} {{ t .Localizer "to which device?" }}</h2>
+            <h2>{{ t .Localizer "Add to which device?" }}</h2>
             <p>{{ t .Localizer "Choose the device where you want to install this app." }}</p>
         </div>
         <form method="post" action="/install/community/{{ .InstallAppSlug }}">

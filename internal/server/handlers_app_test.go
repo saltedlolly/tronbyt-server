@@ -85,9 +85,15 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 		},
 	}
 	s.systemAppsCache = []apps.AppMetadata{{
-		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams", Summary: "Solar visualisation"},
-		Path:     "system-apps/apps/solarbeams",
-		Preview:  "solarbeams/solarbeams.webp",
+		Manifest: apps.Manifest{
+			ID:      "solar-beams",
+			Name:    "Solar Beams",
+			Author:  "brombromb",
+			Summary: "Solar visualisation",
+			Desc:    "Kinetic visualisation of sunlight.",
+		},
+		Path:    "system-apps/apps/solarbeams",
+		Preview: "solarbeams/solarbeams.webp",
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
@@ -99,10 +105,37 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), "Solar Beams")
+	assert.Contains(t, rr.Body.String(), "brombromb")
+	assert.Contains(t, rr.Body.String(), "Solar visualisation")
+	assert.Contains(t, rr.Body.String(), "Kinetic visualisation of sunlight.")
 	assert.Contains(t, rr.Body.String(), "Kitchen")
 	assert.Contains(t, rr.Body.String(), "Office")
 	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams")
-	assert.Contains(t, rr.Body.String(), "to which device?")
+	assert.Contains(t, rr.Body.String(), "Add to which device?")
+	assert.NotContains(t, rr.Body.String(), "Add Solar Beams to which device?")
+	assert.NotContains(t, rr.Body.String(), "Community App")
+}
+
+func TestHandleCommunityAppInstallGetWithoutDevicesOffersDeviceCreation(t *testing.T) {
+	s := newTestServer(t)
+	user := data.User{Username: "testuser"}
+	s.systemAppsCache = []apps.AppMetadata{{
+		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
+		Path:     "system-apps/apps/solarbeams",
+	}}
+
+	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+	req.SetPathValue("app", "solarbeams")
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	rr := httptest.NewRecorder()
+
+	s.handleCommunityAppInstallGet(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "You need to create a device before adding an app.")
+	assert.Contains(t, rr.Body.String(), `href="/devices/create"`)
+	assert.Contains(t, rr.Body.String(), "Create Device")
+	assert.NotContains(t, rr.Body.String(), `method="post"`)
 }
 
 func TestHandleCommunityAppInstallGetAutoSubmitsForOneDevice(t *testing.T) {

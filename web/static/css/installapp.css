@@ -3,7 +3,7 @@
 }
 
 .install-app-preview {
-  align-items: center;
+  align-items: flex-start;
   display: flex;
   gap: 20px;
 }
@@ -21,6 +21,30 @@
 .install-app-preview p {
   margin-bottom: 8px;
   margin-top: 0;
+}
+
+.install-app-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.install-app-metadata {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0 0;
+}
+
+.install-app-metadata dt {
+  color: var(--muted-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.install-app-metadata dd {
+  margin: 3px 0 0;
+  white-space: pre-line;
 }
 
 .install-device-question {
