@@ -96,7 +96,7 @@ func TestDetectedAccessURLNonLoopback(t *testing.T) {
 }
 
 func TestSafeLocalRedirect(t *testing.T) {
-	assert.Equal(t, "/integrations/apps-viewer/connect?state=0123456789abcdef", safeLocalRedirect("/integrations/apps-viewer/connect?state=0123456789abcdef"))
+	assert.Equal(t, "/integrations/apps-viewer/connect?protocol=1&state=0123456789abcdef", safeLocalRedirect("/integrations/apps-viewer/connect?protocol=1&state=0123456789abcdef"))
 	assert.Equal(t, "/", safeLocalRedirect("https://attacker.example/"))
 	assert.Equal(t, "/", safeLocalRedirect("//attacker.example/"))
 }

@@ -184,6 +184,8 @@ func deviceOwnedByUser(user *data.User, id string) *data.Device {
 
 var appsViewerStatePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 
+const appsViewerProtocol = "1"
+
 func (s *Server) appsViewerCallbackURL(state string) (string, error) {
 	callback, err := url.Parse(s.Config.AppsViewerURL)
 	if err != nil || (callback.Scheme != "http" && callback.Scheme != "https") || callback.Host == "" || callback.User != nil {
@@ -191,6 +193,7 @@ func (s *Server) appsViewerCallbackURL(state string) (string, error) {
 	}
 
 	query := callback.Query()
+	query.Set("protocol", appsViewerProtocol)
 	query.Set("tronbyt_connection", "confirmed")
 	query.Set("state", state)
 	callback.RawQuery = query.Encode()
@@ -199,6 +202,11 @@ func (s *Server) appsViewerCallbackURL(state string) (string, error) {
 }
 
 func (s *Server) handleAppsViewerConnection(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("protocol") != appsViewerProtocol {
+		http.Error(w, "Unsupported App Viewer protocol", http.StatusBadRequest)
+		return
+	}
+
 	state := r.URL.Query().Get("state")
 	if !appsViewerStatePattern.MatchString(state) {
 		http.Error(w, "Invalid connection request", http.StatusBadRequest)

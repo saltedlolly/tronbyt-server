@@ -138,18 +138,38 @@ func TestHandleAppsViewerConnection(t *testing.T) {
 	s.Config.AppsViewerURL = "https://viewer.example/apps/"
 
 	t.Run("redirects a valid request to the configured viewer", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?state=0123456789abcdef", nil)
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?protocol=1&state=0123456789abcdef", nil)
 		rr := httptest.NewRecorder()
 
 		s.handleAppsViewerConnection(rr, req)
 
 		require.Equal(t, http.StatusSeeOther, rr.Code)
 		assert.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
-		assert.Equal(t, "https://viewer.example/apps/?state=0123456789abcdef&tronbyt_connection=confirmed", rr.Header().Get("Location"))
+		assert.Equal(t, "https://viewer.example/apps/?protocol=1&state=0123456789abcdef&tronbyt_connection=confirmed", rr.Header().Get("Location"))
+	})
+
+	t.Run("rejects a request without a protocol", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?state=0123456789abcdef", nil)
+		rr := httptest.NewRecorder()
+
+		s.handleAppsViewerConnection(rr, req)
+
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+		assert.Contains(t, rr.Body.String(), "Unsupported App Viewer protocol")
+	})
+
+	t.Run("rejects an unsupported protocol", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?protocol=2&state=0123456789abcdef", nil)
+		rr := httptest.NewRecorder()
+
+		s.handleAppsViewerConnection(rr, req)
+
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+		assert.Contains(t, rr.Body.String(), "Unsupported App Viewer protocol")
 	})
 
 	t.Run("rejects an invalid state", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?state=too-short", nil)
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?protocol=1&state=too-short", nil)
 		rr := httptest.NewRecorder()
 
 		s.handleAppsViewerConnection(rr, req)
@@ -176,7 +196,7 @@ func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
 		},
 	}
 
-	connectPath := "/integrations/apps-viewer/connect?state=0123456789abcdef"
+	connectPath := "/integrations/apps-viewer/connect?protocol=1&state=0123456789abcdef"
 	response, err := client.Get(testServer.URL + connectPath)
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
@@ -197,7 +217,7 @@ func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusSeeOther, response.StatusCode)
-	assert.Equal(t, "https://viewer.example/apps/?state=0123456789abcdef&tronbyt_connection=confirmed", response.Header.Get("Location"))
+	assert.Equal(t, "https://viewer.example/apps/?protocol=1&state=0123456789abcdef&tronbyt_connection=confirmed", response.Header.Get("Location"))
 }
 
 func TestHandleCommunityAppInstallPost(t *testing.T) {
