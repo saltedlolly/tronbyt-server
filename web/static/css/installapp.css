@@ -55,11 +55,12 @@
   padding-top: 20px;
 }
 
-.install-device-grid {
+.content form.install-device-grid {
   align-items: start;
   display: grid;
   gap: 16px;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  width: 100%;
 }
 
 .install-device-option {
@@ -138,7 +139,7 @@
 }
 
 @media (max-width: 640px) {
-  .install-device-grid {
+  .content form.install-device-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
