@@ -56,10 +56,11 @@
 }
 
 .content form.install-device-grid {
-  align-items: start;
-  display: grid;
+  align-items: stretch;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
   gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   width: 100%;
 }
 
@@ -74,10 +75,14 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+  flex: 0 0 auto;
+  max-width: min(100%, 240px);
+  min-width: 190px;
   min-height: 100%;
   padding: 18px;
-  text-align: left;
+  text-align: center;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  width: fit-content;
 }
 
 .install-device-option:not(:disabled):hover,
@@ -118,9 +123,11 @@
 }
 
 .install-device-details {
+  align-items: center;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  text-align: center;
   width: 100%;
 }
 
@@ -138,12 +145,10 @@
   text-align: center;
 }
 
-@media (max-width: 640px) {
-  .content form.install-device-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
+@media (max-width: 480px) {
   .install-device-option {
+    max-width: none;
     padding: 14px;
+    width: 100%;
   }
 }
