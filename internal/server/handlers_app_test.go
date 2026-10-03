@@ -94,6 +94,7 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 			Desc:          "Kinetic visualisation of sunlight.",
 			Supports2x:    true,
 			Supports64x64: true,
+			Published:     "2025-01-20",
 			Updated:       "2026-05-15T00:04:16Z",
 		},
 		Path:          "system-apps/apps/solarbeams",
@@ -117,6 +118,7 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "Standard / 1x")
 	assert.Contains(t, rr.Body.String(), "Wide / 2x")
 	assert.Contains(t, rr.Body.String(), "Square")
+	assert.Contains(t, rr.Body.String(), "20 January 2025")
 	assert.Contains(t, rr.Body.String(), "15 May 2026")
 	assert.NotContains(t, rr.Body.String(), "2026-05-15T00:04:16Z</time>")
 	assert.Contains(t, rr.Body.String(), "Kitchen")

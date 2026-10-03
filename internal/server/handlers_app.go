@@ -245,13 +245,14 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 	}
 
 	s.renderTemplate(w, r, "installapp", TemplateData{
-		User:              user,
-		Devices:           user.Devices,
-		AppMetadata:       app,
-		InstallAppSlug:    appSlug,
-		InstallAppUpdated: formatManifestDate(app.Updated),
-		InstallDevices:    installDevices,
-		InstallAutoDevice: autoDevice,
+		User:                user,
+		Devices:             user.Devices,
+		AppMetadata:         app,
+		InstallAppSlug:      appSlug,
+		InstallAppPublished: formatManifestDate(app.Published),
+		InstallAppUpdated:   formatManifestDate(app.Updated),
+		InstallDevices:      installDevices,
+		InstallAutoDevice:   autoDevice,
 	})
 }
 

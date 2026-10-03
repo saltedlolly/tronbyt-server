@@ -26,8 +26,13 @@
     {{ else }}
     <section class="settings-card install-chooser-card">
         <div class="install-app-preview">
-            <div class="install-app-details">
+            <div class="install-app-primary">
                 <h2>{{ .AppMetadata.Name }}</h2>
+                {{ if .AppMetadata.Desc }}
+                <p class="install-app-description">{{ .AppMetadata.Desc }}</p>
+                {{ end }}
+            </div>
+            <div class="install-app-details">
                 <dl class="install-app-metadata">
                     {{ if .AppMetadata.Author }}
                     <div>
@@ -35,20 +40,12 @@
                         <dd>{{ .AppMetadata.Author }}</dd>
                     </div>
                     {{ end }}
-                    {{ if .AppMetadata.Desc }}
+                    {{ if .InstallAppPublished }}
                     <div>
-                        <dt>{{ t .Localizer "Description" }}</dt>
-                        <dd>{{ .AppMetadata.Desc }}</dd>
+                        <dt>{{ t .Localizer "Published" }}</dt>
+                        <dd><time datetime="{{ .AppMetadata.Published }}">{{ .InstallAppPublished }}</time></dd>
                     </div>
                     {{ end }}
-                    <div>
-                        <dt>{{ t .Localizer "Supported displays" }}</dt>
-                        <dd class="install-app-capabilities">
-                            <span>{{ t .Localizer "Standard / 1x" }}</span>
-                            {{ if .AppMetadata.Supports2x }}<span>{{ t .Localizer "Wide / 2x" }}</span>{{ end }}
-                            {{ if .AppMetadata.Supports64x64 }}<span>{{ t .Localizer "Square" }}</span>{{ end }}
-                        </dd>
-                    </div>
                     {{ if .InstallAppUpdated }}
                     <div>
                         <dt>{{ t .Localizer "Last updated" }}</dt>

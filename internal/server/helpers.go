@@ -167,6 +167,7 @@ type TemplateData struct {
 	Partial                   string
 	SettingsSection           string
 	InstallAppSlug            string
+	InstallAppPublished       string
 	InstallAppUpdated         string
 	InstallDevices            []CommunityInstallDevice
 	InstallAutoDevice         *CommunityInstallDevice

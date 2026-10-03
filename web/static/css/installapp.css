@@ -3,7 +3,10 @@
 }
 
 .install-app-preview {
-  display: block;
+  align-items: start;
+  display: grid;
+  gap: 32px;
+  grid-template-columns: minmax(0, 2fr) minmax(180px, 1fr);
 }
 
 .install-app-preview h2,
@@ -13,14 +16,23 @@
 }
 
 .install-app-details {
-  flex: 1;
   min-width: 0;
+}
+
+.install-app-primary h2 {
+  font-size: 1.5rem;
+}
+
+.install-app-description {
+  font-size: 1.05rem;
+  line-height: 1.5;
+  max-width: 60ch;
 }
 
 .install-app-metadata {
   display: grid;
   gap: 12px;
-  margin: 14px 0 0;
+  margin: 0;
 }
 
 .install-app-metadata dt {
@@ -34,19 +46,6 @@
 .install-app-metadata dd {
   margin: 3px 0 0;
   white-space: pre-line;
-}
-
-.install-app-capabilities {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.install-app-capabilities span {
-  background: var(--surface-subtle);
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  padding: 3px 8px;
 }
 
 .install-device-question {
@@ -168,5 +167,12 @@
     max-width: none;
     padding: 14px;
     width: 100%;
+  }
+}
+
+@media (max-width: 720px) {
+  .install-app-preview {
+    gap: 20px;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
