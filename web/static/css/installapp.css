@@ -79,6 +79,7 @@
   min-width: 190px;
   min-height: 100%;
   padding: 18px;
+  position: relative;
   text-align: center;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
   width: fit-content;
@@ -94,6 +95,23 @@
 .install-device-option:disabled {
   cursor: not-allowed;
   opacity: 0.62;
+}
+
+.install-device-option.is-installed {
+  border-color: color-mix(in srgb, var(--border-color) 80%, #c58a0b 20%);
+}
+
+.install-device-installed {
+  background: color-mix(in srgb, var(--surface-bg) 84%, #c58a0b 16%);
+  border-radius: 999px;
+  color: var(--page-text);
+  font-size: 0.72rem;
+  font-weight: 650;
+  line-height: 1.2;
+  padding: 3px 8px;
+  position: absolute;
+  right: 10px;
+  top: 10px;
 }
 
 .install-device-app {

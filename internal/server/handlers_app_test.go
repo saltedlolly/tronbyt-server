@@ -77,10 +77,11 @@ func TestHandleAddAppPost(t *testing.T) {
 
 func TestHandleCommunityAppInstallGet(t *testing.T) {
 	s := newTestServer(t)
+	installedPath := "system-apps/apps/solarbeams"
 	user := data.User{
 		Username: "testuser",
 		Devices: []data.Device{
-			{ID: "kitchen", Name: "Kitchen", Username: "testuser", Type: data.DeviceRaspberryPi},
+			{ID: "kitchen", Name: "Kitchen", Username: "testuser", Type: data.DeviceRaspberryPi, Apps: []*data.App{{Name: "solar-beams", Path: &installedPath}}},
 			{ID: "office", Name: "Office", Username: "testuser", Type: data.DeviceRaspberryPiWide},
 			{ID: "hall", Name: "Hall", Username: "testuser", Type: data.DeviceRaspberryPiSquare},
 		},
@@ -131,6 +132,7 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "width: 256px; aspect-ratio: 128 / 64")
 	assert.Contains(t, rr.Body.String(), "width: 128px; aspect-ratio: 64 / 64")
 	assert.Contains(t, rr.Body.String(), "Add to which device?")
+	assert.Equal(t, 1, strings.Count(rr.Body.String(), `class="install-device-installed">Installed</span>`))
 	assert.NotContains(t, rr.Body.String(), "Add Solar Beams to which device?")
 	assert.NotContains(t, rr.Body.String(), "Community App")
 }

@@ -104,6 +104,7 @@ type CommunityInstallDevice struct {
 	DisplayWidth          int
 	DisplayHeight         int
 	Compatible            bool
+	Installed             bool
 	IncompatibilityReason string
 }
 

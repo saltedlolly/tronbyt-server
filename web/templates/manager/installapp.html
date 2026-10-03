@@ -66,8 +66,11 @@
             <button type="submit"
                     name="device_id"
                     value="{{ .ID }}"
-                    class="install-device-option{{ if not .Compatible }} is-incompatible{{ end }}"
+                    class="install-device-option{{ if .Installed }} is-installed{{ end }}{{ if not .Compatible }} is-incompatible{{ end }}"
                     {{ if not .Compatible }}disabled{{ end }}>
+                {{ if .Installed }}
+                <span class="install-device-installed">{{ t $.Localizer "Installed" }}</span>
+                {{ end }}
                 <span class="install-device-app">
                     <strong>{{ $.AppMetadata.Name }}</strong>
                     {{ if $.AppMetadata.Summary }}<span>{{ $.AppMetadata.Summary }}</span>{{ end }}

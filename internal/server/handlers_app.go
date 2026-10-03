@@ -238,7 +238,7 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	installDevices := communityInstallDevices(user.Devices, app)
+	installDevices := s.communityInstallDevices(user.Devices, app)
 	var autoDevice *CommunityInstallDevice
 	if len(installDevices) == 1 && installDevices[0].Compatible {
 		autoDevice = &installDevices[0]
@@ -256,10 +256,14 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func communityInstallDevices(devices []data.Device, app *apps.AppMetadata) []CommunityInstallDevice {
+func (s *Server) communityInstallDevices(devices []data.Device, app *apps.AppMetadata) []CommunityInstallDevice {
 	choices := make([]CommunityInstallDevice, 0, len(devices))
 	for _, device := range devices {
 		displayWidth, displayHeight := device.Type.DisplaySize()
+		appForDevice := *app
+		appForDevice.IsInstalled = false
+		installedApps := []apps.AppMetadata{appForDevice}
+		s.markInstalledApps(&device, installedApps, nil)
 		choice := CommunityInstallDevice{
 			ID:            device.ID,
 			Name:          device.Name,
@@ -267,6 +271,7 @@ func communityInstallDevices(devices []data.Device, app *apps.AppMetadata) []Com
 			DisplayHeight: displayHeight,
 			PreviewWidth:  displayWidth * 2,
 			Compatible:    true,
+			Installed:     installedApps[0].IsInstalled,
 		}
 
 		switch {
