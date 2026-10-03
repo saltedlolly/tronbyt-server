@@ -112,7 +112,7 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), "Solar Beams")
 	assert.Contains(t, rr.Body.String(), "brombromb")
-	assert.NotContains(t, rr.Body.String(), "Solar visualisation")
+	assert.Contains(t, rr.Body.String(), "Solar visualisation")
 	assert.Contains(t, rr.Body.String(), "Kinetic visualisation of sunlight.")
 	assert.Contains(t, rr.Body.String(), "Standard / 1x")
 	assert.Contains(t, rr.Body.String(), "Wide / 2x")

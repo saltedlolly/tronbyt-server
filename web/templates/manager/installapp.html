@@ -71,6 +71,10 @@
                     value="{{ .ID }}"
                     class="install-device-option{{ if not .Compatible }} is-incompatible{{ end }}"
                     {{ if not .Compatible }}disabled{{ end }}>
+                <span class="install-device-app">
+                    <strong>{{ $.AppMetadata.Name }}</strong>
+                    {{ if $.AppMetadata.Summary }}<span>{{ $.AppMetadata.Summary }}</span>{{ end }}
+                </span>
                 <span class="install-device-screen"
                       style="width: {{ .PreviewWidth }}px; aspect-ratio: {{ .DisplayWidth }} / {{ .DisplayHeight }};">
                     {{ if .PreviewURL }}

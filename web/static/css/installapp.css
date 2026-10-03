@@ -97,6 +97,23 @@
   opacity: 0.62;
 }
 
+.install-device-app {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.install-device-app > strong {
+  font-size: 1.15rem;
+}
+
+.install-device-app > span {
+  color: var(--muted-text);
+  font-size: 0.8rem;
+}
+
 .install-device-screen {
   align-items: center;
   background: #080808;
@@ -104,7 +121,7 @@
   border-radius: 8px;
   display: flex;
   justify-content: center;
-  margin-top: auto;
+  margin-block: auto;
   max-width: 100%;
   overflow: hidden;
 }
