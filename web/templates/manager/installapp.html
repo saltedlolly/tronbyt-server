@@ -8,8 +8,8 @@
 {{ end }}
 {{ define "content" }}
 <div class="settings-page">
-    {{ if eq (len .Devices) 1 }}
-    {{ $device := index .Devices 0 }}
+    {{ if .InstallAutoDevice }}
+    {{ $device := .InstallAutoDevice }}
     <section class="settings-card install-progress-card">
         <div class="settings-card-header">
             <h2>{{ t .Localizer "Adding" }} {{ .AppMetadata.Name }} {{ t .Localizer "to" }} {{ $device.Name }}…</h2>
@@ -26,9 +26,6 @@
     {{ else }}
     <section class="settings-card install-chooser-card">
         <div class="install-app-preview">
-            {{ if .AppMetadata.Preview }}
-            <img src="/preview/app/{{ .AppMetadata.ID }}" alt="{{ .AppMetadata.Name }} preview">
-            {{ end }}
             <div class="install-app-details">
                 <h2>{{ .AppMetadata.Name }}</h2>
                 <dl class="install-app-metadata">
@@ -36,12 +33,6 @@
                     <div>
                         <dt>{{ t .Localizer "Author" }}</dt>
                         <dd>{{ .AppMetadata.Author }}</dd>
-                    </div>
-                    {{ end }}
-                    {{ if .AppMetadata.Summary }}
-                    <div>
-                        <dt>{{ t .Localizer "Summary" }}</dt>
-                        <dd>{{ .AppMetadata.Summary }}</dd>
                     </div>
                     {{ end }}
                     {{ if .AppMetadata.Desc }}
@@ -53,9 +44,9 @@
                     <div>
                         <dt>{{ t .Localizer "Supported displays" }}</dt>
                         <dd class="install-app-capabilities">
-                            <span>64&times;32</span>
-                            {{ if .AppMetadata.Supports2x }}<span>128&times;64 (2&times;)</span>{{ end }}
-                            {{ if .AppMetadata.Supports64x64 }}<span>64&times;64</span>{{ end }}
+                            <span>{{ t .Localizer "Standard / 1x" }}</span>
+                            {{ if .AppMetadata.Supports2x }}<span>{{ t .Localizer "Wide / 2x" }}</span>{{ end }}
+                            {{ if .AppMetadata.Supports64x64 }}<span>{{ t .Localizer "Square" }}</span>{{ end }}
                         </dd>
                     </div>
                     {{ if .InstallAppUpdated }}
@@ -68,19 +59,37 @@
             </div>
         </div>
 
-        {{ if .Devices }}
+        {{ if .InstallDevices }}
         <div class="settings-card-header install-device-question">
             <h2>{{ t .Localizer "Add to which device?" }}</h2>
             <p>{{ t .Localizer "Choose the device where you want to install this app." }}</p>
         </div>
-        <form method="post" action="/install/community/{{ .InstallAppSlug }}">
-            <div class="settings-actions">
-                {{ range .Devices }}
-                <button type="submit" name="device_id" value="{{ .ID }}" class="w3-button w3-green">
-                    <i class="fa-solid fa-display" aria-hidden="true"></i> {{ t $.Localizer "Add to" }} {{ .Name }}
-                </button>
-                {{ end }}
-            </div>
+        <form method="post" action="/install/community/{{ .InstallAppSlug }}" class="install-device-grid">
+            {{ range .InstallDevices }}
+            <button type="submit"
+                    name="device_id"
+                    value="{{ .ID }}"
+                    class="install-device-option{{ if not .Compatible }} is-incompatible{{ end }}"
+                    {{ if not .Compatible }}disabled{{ end }}>
+                <span class="install-device-screen"
+                      style="width: {{ .PreviewWidth }}px; aspect-ratio: {{ .DisplayWidth }} / {{ .DisplayHeight }};">
+                    {{ if .PreviewURL }}
+                    <img src="{{ .PreviewURL }}" alt="{{ $.AppMetadata.Name }} preview on {{ .Name }}">
+                    {{ else }}
+                    <span class="install-preview-unavailable">
+                        {{ if .Compatible }}{{ t $.Localizer "Preview unavailable" }}{{ else }}{{ t $.Localizer "Incompatible" }}{{ end }}
+                    </span>
+                    {{ end }}
+                </span>
+                <span class="install-device-details">
+                    <strong><i class="fa-solid fa-display" aria-hidden="true"></i> {{ t $.Localizer "Add to" }} {{ .Name }}</strong>
+                    <span>{{ t $.Localizer .DisplayLabel }}</span>
+                    {{ if not .Compatible }}
+                    <span class="install-device-incompatible">{{ t $.Localizer .IncompatibilityReason }}</span>
+                    {{ end }}
+                </span>
+            </button>
+            {{ end }}
         </form>
         {{ else }}
         <p>{{ t .Localizer "You need to create a device before adding an app." }}</p>

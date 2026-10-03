@@ -238,13 +238,67 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	installDevices := communityInstallDevices(user.Devices, app)
+	var autoDevice *CommunityInstallDevice
+	if len(installDevices) == 1 && installDevices[0].Compatible {
+		autoDevice = &installDevices[0]
+	}
+
 	s.renderTemplate(w, r, "installapp", TemplateData{
 		User:              user,
 		Devices:           user.Devices,
 		AppMetadata:       app,
 		InstallAppSlug:    appSlug,
 		InstallAppUpdated: formatManifestDate(app.Updated),
+		InstallDevices:    installDevices,
+		InstallAutoDevice: autoDevice,
 	})
+}
+
+func communityInstallDevices(devices []data.Device, app *apps.AppMetadata) []CommunityInstallDevice {
+	choices := make([]CommunityInstallDevice, 0, len(devices))
+	for _, device := range devices {
+		displayWidth, displayHeight := device.Type.DisplaySize()
+		choice := CommunityInstallDevice{
+			ID:            device.ID,
+			Name:          device.Name,
+			DisplayWidth:  displayWidth,
+			DisplayHeight: displayHeight,
+			PreviewWidth:  displayWidth * 2,
+			Compatible:    true,
+		}
+
+		switch {
+		case displayWidth == displayHeight:
+			choice.DisplayLabel = "Square"
+			if app.Supports64x64 {
+				if app.PreviewSquare != "" {
+					choice.PreviewURL = fmt.Sprintf("/preview/app/%s?display=square", url.PathEscape(app.ID))
+				}
+			} else {
+				choice.Compatible = false
+				choice.IncompatibilityReason = "This app is not compatible with Square displays."
+			}
+		case device.Type.Supports2x():
+			choice.DisplayLabel = "Wide / 2x"
+			if app.Preview != "" {
+				choice.PreviewURL = fmt.Sprintf("/preview/app/%s?display=wide", url.PathEscape(app.ID))
+			}
+		default:
+			choice.DisplayLabel = "Standard / 1x"
+			if app.Preview != "" {
+				choice.PreviewURL = fmt.Sprintf("/preview/app/%s?display=standard", url.PathEscape(app.ID))
+			}
+		}
+
+		choices = append(choices, choice)
+	}
+	return choices
+}
+
+func communityAppCompatibleWithDevice(app *apps.AppMetadata, device *data.Device) bool {
+	width, height := device.Type.DisplaySize()
+	return width != height || app.Supports64x64
 }
 
 func formatManifestDate(value string) string {
@@ -278,6 +332,10 @@ func (s *Server) handleCommunityAppInstallPost(w http.ResponseWriter, r *http.Re
 	device := deviceOwnedByUser(user, r.FormValue("device_id"))
 	if device == nil {
 		http.Error(w, "Device not found", http.StatusNotFound)
+		return
+	}
+	if !communityAppCompatibleWithDevice(app, device) {
+		http.Error(w, "This app is not compatible with the selected device", http.StatusConflict)
 		return
 	}
 
@@ -445,6 +503,14 @@ func (s *Server) handleAppThumbnail(w http.ResponseWriter, r *http.Request) {
 	// preview wins over the 2x preview when the caller asks for one.
 	var file string
 	switch {
+	case r.URL.Query().Get("display") == "standard":
+		file = appMeta.Preview
+	case r.URL.Query().Get("display") == "square":
+		file = appMeta.PreviewSquare
+	case r.URL.Query().Get("display") == "wide" && appMeta.Supports2x && appMeta.Preview2x != "":
+		file = appMeta.Preview2x
+	case r.URL.Query().Get("display") == "wide":
+		file = appMeta.Preview
 	case r.URL.Query().Get("square") == "1" && appMeta.PreviewSquare != "":
 		file = appMeta.PreviewSquare
 	case appMeta.Supports2x && appMeta.Preview2x != "":

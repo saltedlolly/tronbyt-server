@@ -3,18 +3,7 @@
 }
 
 .install-app-preview {
-  align-items: flex-start;
-  display: flex;
-  gap: 20px;
-}
-
-.install-app-preview img {
-  background: #111;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  image-rendering: pixelated;
-  max-width: 256px;
-  width: 40%;
+  display: block;
 }
 
 .install-app-preview h2,
@@ -66,18 +55,90 @@
   padding-top: 20px;
 }
 
+.install-device-grid {
+  align-items: start;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+
+.install-device-option {
+  align-items: center;
+  appearance: none;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100%;
+  padding: 18px;
+  text-align: left;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.install-device-option:not(:disabled):hover,
+.install-device-option:not(:disabled):focus-visible {
+  border-color: var(--primary-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 25%, transparent);
+  transform: translateY(-1px);
+}
+
+.install-device-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.install-device-screen {
+  align-items: center;
+  background: #080808;
+  border: 1px solid #444;
+  border-radius: 8px;
+  display: flex;
+  justify-content: center;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.install-device-screen img {
+  height: 100%;
+  image-rendering: pixelated;
+  object-fit: contain;
+  width: 100%;
+}
+
+.install-preview-unavailable {
+  color: #aaa;
+  font-size: 0.8rem;
+  padding: 12px;
+  text-align: center;
+}
+
+.install-device-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.install-device-details > span {
+  color: var(--muted-text);
+  font-size: 0.85rem;
+}
+
+.install-device-details .install-device-incompatible {
+  color: var(--danger-color, #b42318);
+  margin-top: 4px;
+}
+
 .install-progress-card {
   text-align: center;
 }
 
 @media (max-width: 640px) {
-  .install-app-preview {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .install-app-preview img {
-    max-width: 100%;
-    width: 100%;
+  .install-device-option {
+    padding: 14px;
   }
 }

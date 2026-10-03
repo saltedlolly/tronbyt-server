@@ -80,8 +80,9 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	user := data.User{
 		Username: "testuser",
 		Devices: []data.Device{
-			{ID: "kitchen", Name: "Kitchen", Username: "testuser"},
-			{ID: "office", Name: "Office", Username: "testuser"},
+			{ID: "kitchen", Name: "Kitchen", Username: "testuser", Type: data.DeviceRaspberryPi},
+			{ID: "office", Name: "Office", Username: "testuser", Type: data.DeviceRaspberryPiWide},
+			{ID: "hall", Name: "Hall", Username: "testuser", Type: data.DeviceRaspberryPiSquare},
 		},
 	}
 	s.systemAppsCache = []apps.AppMetadata{{
@@ -95,8 +96,10 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 			Supports64x64: true,
 			Updated:       "2026-05-15T00:04:16Z",
 		},
-		Path:    "system-apps/apps/solarbeams",
-		Preview: "solarbeams/solarbeams.webp",
+		Path:          "system-apps/apps/solarbeams",
+		Preview:       "solarbeams/solarbeams.webp",
+		Preview2x:     "solarbeams/solarbeams@2x.webp",
+		PreviewSquare: "solarbeams/solarbeams@64x64.webp",
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
@@ -109,16 +112,22 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), "Solar Beams")
 	assert.Contains(t, rr.Body.String(), "brombromb")
-	assert.Contains(t, rr.Body.String(), "Solar visualisation")
+	assert.NotContains(t, rr.Body.String(), "Solar visualisation")
 	assert.Contains(t, rr.Body.String(), "Kinetic visualisation of sunlight.")
-	assert.Contains(t, rr.Body.String(), "64&times;32")
-	assert.Contains(t, rr.Body.String(), "128&times;64 (2&times;)")
-	assert.Contains(t, rr.Body.String(), "64&times;64")
+	assert.Contains(t, rr.Body.String(), "Standard / 1x")
+	assert.Contains(t, rr.Body.String(), "Wide / 2x")
+	assert.Contains(t, rr.Body.String(), "Square")
 	assert.Contains(t, rr.Body.String(), "15 May 2026")
 	assert.NotContains(t, rr.Body.String(), "2026-05-15T00:04:16Z</time>")
 	assert.Contains(t, rr.Body.String(), "Kitchen")
 	assert.Contains(t, rr.Body.String(), "Office")
-	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams")
+	assert.Contains(t, rr.Body.String(), "Hall")
+	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams?display=standard")
+	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams?display=wide")
+	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams?display=square")
+	assert.Contains(t, rr.Body.String(), "width: 128px; aspect-ratio: 64 / 32")
+	assert.Contains(t, rr.Body.String(), "width: 256px; aspect-ratio: 128 / 64")
+	assert.Contains(t, rr.Body.String(), "width: 128px; aspect-ratio: 64 / 64")
 	assert.Contains(t, rr.Body.String(), "Add to which device?")
 	assert.NotContains(t, rr.Body.String(), "Add Solar Beams to which device?")
 	assert.NotContains(t, rr.Body.String(), "Community App")
@@ -196,6 +205,38 @@ func TestHandleCommunityAppInstallGetAutoSubmitsForOneDevice(t *testing.T) {
 	var count int64
 	require.NoError(t, s.DB.Model(&data.App{}).Count(&count).Error)
 	assert.Zero(t, count, "GET must not create the app before the form POST")
+}
+
+func TestHandleCommunityAppInstallShowsIncompatibleSquareDevice(t *testing.T) {
+	s := newTestServer(t)
+	user := data.User{
+		Username: "testuser",
+		Devices: []data.Device{{
+			ID:       "square",
+			Name:     "Square display",
+			Username: "testuser",
+			Type:     data.DeviceRaspberryPiSquare,
+		}},
+	}
+	s.systemAppsCache = []apps.AppMetadata{{
+		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
+		Path:     "system-apps/apps/solarbeams",
+		Preview:  "solarbeams/solarbeams.webp",
+	}}
+
+	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+	req.SetPathValue("app", "solarbeams")
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	rr := httptest.NewRecorder()
+
+	s.handleCommunityAppInstallGet(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "Square display")
+	assert.Contains(t, rr.Body.String(), "This app is not compatible with Square displays.")
+	assert.Contains(t, rr.Body.String(), "disabled")
+	assert.NotContains(t, rr.Body.String(), `id="install-community-app"`)
+	assert.NotContains(t, rr.Body.String(), `.requestSubmit()`)
 }
 
 func TestHandleAppsViewerConnection(t *testing.T) {
@@ -319,6 +360,39 @@ func TestHandleCommunityAppInstallPost(t *testing.T) {
 	assert.Equal(t, 5, installed.UInterval)
 	require.NotNil(t, installed.Path)
 	assert.Equal(t, "system-apps/apps/solarbeams", *installed.Path)
+}
+
+func TestHandleCommunityAppInstallPostRejectsIncompatibleSquareDevice(t *testing.T) {
+	s := newTestServer(t)
+	user := data.User{Username: "testuser"}
+	require.NoError(t, s.DB.Create(&user).Error)
+	device := data.Device{
+		ID:       "square",
+		Name:     "Square display",
+		Username: user.Username,
+		Type:     data.DeviceRaspberryPiSquare,
+	}
+	require.NoError(t, s.DB.Create(&device).Error)
+	user.Devices = []data.Device{device}
+	s.systemAppsCache = []apps.AppMetadata{{
+		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
+		Path:     "system-apps/apps/solarbeams",
+	}}
+
+	form := url.Values{"device_id": {device.ID}}
+	req := httptest.NewRequest(http.MethodPost, "/install/community/solarbeams", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetPathValue("app", "solarbeams")
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	rr := httptest.NewRecorder()
+
+	s.handleCommunityAppInstallPost(rr, req)
+
+	require.Equal(t, http.StatusConflict, rr.Code)
+	assert.Contains(t, rr.Body.String(), "not compatible")
+	var count int64
+	require.NoError(t, s.DB.Model(&data.App{}).Count(&count).Error)
+	assert.Zero(t, count)
 }
 
 func TestHandleCommunityAppInstallRejectsUnknownAppAndDevice(t *testing.T) {

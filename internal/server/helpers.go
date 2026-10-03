@@ -93,6 +93,20 @@ type DeviceSummary struct {
 	Name string
 }
 
+// CommunityInstallDevice describes one device choice on the community app
+// install page, including the preview that matches its physical panel.
+type CommunityInstallDevice struct {
+	ID                    string
+	Name                  string
+	DisplayLabel          string
+	PreviewURL            string
+	PreviewWidth          int
+	DisplayWidth          int
+	DisplayHeight         int
+	Compatible            bool
+	IncompatibilityReason string
+}
+
 // TemplateData is a struct to pass data to HTML templates.
 type TemplateData struct {
 	User       *data.User
@@ -154,6 +168,8 @@ type TemplateData struct {
 	SettingsSection           string
 	InstallAppSlug            string
 	InstallAppUpdated         string
+	InstallDevices            []CommunityInstallDevice
+	InstallAutoDevice         *CommunityInstallDevice
 
 	// OIDC Support
 	OIDCEnabled          bool
