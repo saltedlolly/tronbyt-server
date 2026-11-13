@@ -112,7 +112,11 @@ func (s *Server) RequireLogin(next http.HandlerFunc) http.HandlerFunc {
 		session, _ := s.Store.Get(r, "session-name")
 		username, ok := session.Values["username"].(string)
 		if !ok {
-			http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+			loginURL := "/auth/login"
+			if r.URL.Path == "/integrations/apps-viewer/connect" {
+				loginURL += "?apps_viewer=1"
+			}
+			http.Redirect(w, r, loginURL, http.StatusSeeOther)
 			return
 		}
 

@@ -106,7 +106,7 @@ The server can be configured via environment variables or `.env` file:
 *   `MAX_USERS`: Maximum number of user accounts (default: `0` / unlimited).
 *   `SINGLE_USER_AUTO_LOGIN`: Skip login when only one user exists (default: `false`).
 *   `SYSTEM_APPS_REPO`: Git repository URL for system apps (default: `https://github.com/tronbyt/apps.git`).
-*   `APPS_VIEWER_URL`: Trusted App Viewer callback URL used after connecting (default: `https://tronbyt.github.io/apps/`).
+*   `APPS_VIEWER_URL`: Trusted App Viewer callback URL used after connecting (default: `https://tronbyt.github.io/apps/`). Public callback hosts must use HTTPS; HTTP is accepted for localhost, private IP addresses, `.local`, `.home.arpa`, and bare local hostnames.
 *   `SYSTEM_APPS_AUTO_REFRESH`: Automatically refresh the system apps repository (default: `false`).
 *   `CUSTOM_APPS_AUTO_REFRESH`: Automatically refresh every user's custom apps repository, every 12h (default: `false`).
 *   `GITHUB_TOKEN`: GitHub token for private app repositories (optional).

@@ -8,22 +8,6 @@
 {{ end }}
 {{ define "content" }}
 <div class="settings-page">
-    {{ if .InstallAutoDevice }}
-    {{ $device := .InstallAutoDevice }}
-    <section class="settings-card install-progress-card">
-        <div class="settings-card-header">
-            <h2>{{ t .Localizer "Adding" }} {{ .AppMetadata.Name }} {{ t .Localizer "to" }} {{ $device.Name }}…</h2>
-            <p>{{ t .Localizer "The app configuration will open automatically." }}</p>
-        </div>
-        <form id="install-community-app" method="post" action="/install/community/{{ .InstallAppSlug }}">
-            <input type="hidden" name="device_id" value="{{ $device.ID }}">
-            <noscript>
-                <button type="submit" class="w3-button w3-green">{{ t .Localizer "Continue" }}</button>
-            </noscript>
-        </form>
-        <script>document.getElementById('install-community-app').requestSubmit();</script>
-    </section>
-    {{ else }}
     <section class="settings-card install-chooser-card">
         <div class="install-app-preview">
             <div class="install-app-primary">
@@ -104,6 +88,5 @@
         </div>
         {{ end }}
     </section>
-    {{ end }}
 </div>
 {{ end }}

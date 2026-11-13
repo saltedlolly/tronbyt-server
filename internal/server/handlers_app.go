@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -186,10 +187,25 @@ var appsViewerStatePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 
 const appsViewerProtocol = "1"
 
+func isLocalNetworkHost(hostname string) bool {
+	hostname = strings.ToLower(strings.TrimSuffix(hostname, "."))
+	if hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") ||
+		strings.HasSuffix(hostname, ".local") || strings.HasSuffix(hostname, ".home.arpa") ||
+		!strings.Contains(hostname, ".") {
+		return true
+	}
+
+	ip := net.ParseIP(hostname)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
+}
+
 func (s *Server) appsViewerCallbackURL(state string) (string, error) {
 	callback, err := url.Parse(s.Config.AppsViewerURL)
 	if err != nil || (callback.Scheme != "http" && callback.Scheme != "https") || callback.Host == "" || callback.User != nil {
 		return "", fmt.Errorf("invalid APPS_VIEWER_URL")
+	}
+	if callback.Scheme == "http" && !isLocalNetworkHost(callback.Hostname()) {
+		return "", fmt.Errorf("APPS_VIEWER_URL must use HTTPS for public hosts")
 	}
 
 	query := callback.Query()
@@ -239,10 +255,6 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 	}
 
 	installDevices := s.communityInstallDevices(user.Devices, app)
-	var autoDevice *CommunityInstallDevice
-	if len(installDevices) == 1 && installDevices[0].Compatible {
-		autoDevice = &installDevices[0]
-	}
 
 	s.renderTemplate(w, r, "installapp", TemplateData{
 		User:                user,
@@ -252,7 +264,6 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 		InstallAppPublished: formatManifestDate(app.Published),
 		InstallAppUpdated:   formatManifestDate(app.Updated),
 		InstallDevices:      installDevices,
-		InstallAutoDevice:   autoDevice,
 	})
 }
 

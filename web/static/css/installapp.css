@@ -176,10 +176,6 @@
   margin-top: 4px;
 }
 
-.install-progress-card {
-  text-align: center;
-}
-
 @media (max-width: 480px) {
   .install-device-option {
     max-width: none;

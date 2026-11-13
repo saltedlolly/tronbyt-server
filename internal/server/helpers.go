@@ -74,6 +74,12 @@ func consumePostLoginRedirect(session *sessions.Session) string {
 	return safeLocalRedirect(redirectTo)
 }
 
+func isAppsViewerLoginReturn(session *sessions.Session) bool {
+	redirectTo, _ := session.Values[postLoginRedirectSessionKey].(string)
+	parsed, err := url.Parse(safeLocalRedirect(redirectTo))
+	return err == nil && parsed.Path == "/integrations/apps-viewer/connect"
+}
+
 type DeviceTypeOption struct {
 	Value data.DeviceType
 	Label string
@@ -171,7 +177,7 @@ type TemplateData struct {
 	InstallAppPublished       string
 	InstallAppUpdated         string
 	InstallDevices            []CommunityInstallDevice
-	InstallAutoDevice         *CommunityInstallDevice
+	AppsViewerLogin           bool
 
 	// OIDC Support
 	OIDCEnabled          bool

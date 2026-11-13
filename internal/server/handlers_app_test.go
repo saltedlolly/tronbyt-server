@@ -183,7 +183,7 @@ func TestHandleCommunityAppInstallGetWithoutDevicesOffersDeviceCreation(t *testi
 	assert.NotContains(t, rr.Body.String(), `method="post"`)
 }
 
-func TestHandleCommunityAppInstallGetAutoSubmitsForOneDevice(t *testing.T) {
+func TestHandleCommunityAppInstallGetShowsChooserForOneCompatibleDevice(t *testing.T) {
 	s := newTestServer(t)
 	user := data.User{
 		Username: "testuser",
@@ -202,9 +202,11 @@ func TestHandleCommunityAppInstallGetAutoSubmitsForOneDevice(t *testing.T) {
 	s.handleCommunityAppInstallGet(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	assert.Contains(t, rr.Body.String(), `id="install-community-app"`)
-	assert.Contains(t, rr.Body.String(), `name="device_id" value="kitchen"`)
-	assert.Contains(t, rr.Body.String(), `.requestSubmit()`)
+	assert.Contains(t, rr.Body.String(), "Add to which device?")
+	assert.Contains(t, rr.Body.String(), "Kitchen")
+	assert.Contains(t, rr.Body.String(), `name="device_id"`)
+	assert.Contains(t, rr.Body.String(), `value="kitchen"`)
+	assert.NotContains(t, rr.Body.String(), `.requestSubmit()`)
 
 	var count int64
 	require.NoError(t, s.DB.Model(&data.App{}).Count(&count).Error)
@@ -288,6 +290,44 @@ func TestHandleAppsViewerConnection(t *testing.T) {
 	})
 }
 
+func TestAppsViewerCallbackRequiresHTTPSForPublicHosts(t *testing.T) {
+	s := newTestServer(t)
+
+	for _, callback := range []string{
+		"http://localhost:8888/app-viewer/",
+		"http://viewer:8888/app-viewer/",
+		"http://viewer.local:8888/app-viewer/",
+		"http://viewer.home.arpa:8888/app-viewer/",
+		"http://127.0.0.1:8888/app-viewer/",
+		"http://192.168.1.78:8888/app-viewer/",
+		"http://[::1]:8888/app-viewer/",
+		"http://[fd00::20]:8888/app-viewer/",
+	} {
+		t.Run("allows "+callback, func(t *testing.T) {
+			s.Config.AppsViewerURL = callback
+			redirect, err := s.appsViewerCallbackURL("0123456789abcdef")
+			require.NoError(t, err)
+			assert.Contains(t, redirect, "tronbyt_connection=confirmed")
+		})
+	}
+
+	for _, callback := range []string{
+		"http://viewer.example/app-viewer/",
+		"http://8.8.8.8/app-viewer/",
+		"http://172.32.0.1/app-viewer/",
+	} {
+		t.Run("rejects "+callback, func(t *testing.T) {
+			s.Config.AppsViewerURL = callback
+			_, err := s.appsViewerCallbackURL("0123456789abcdef")
+			require.ErrorContains(t, err, "must use HTTPS")
+		})
+	}
+
+	s.Config.AppsViewerURL = "https://viewer.example/app-viewer/"
+	_, err := s.appsViewerCallbackURL("0123456789abcdef")
+	require.NoError(t, err)
+}
+
 func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
 	s := newTestServer(t)
 	s.Config.AppsViewerURL = "https://viewer.example/apps/"
@@ -311,7 +351,15 @@ func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusSeeOther, response.StatusCode)
-	assert.Equal(t, "/auth/login", response.Header.Get("Location"))
+	assert.Equal(t, "/auth/login?apps_viewer=1", response.Header.Get("Location"))
+
+	response, err = client.Get(testServer.URL + response.Header.Get("Location"))
+	require.NoError(t, err)
+	loginBody, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Contains(t, string(loginBody), "Sign in to verify your Tronbyt Server with the Tronbyt App Viewer website.")
 
 	form := url.Values{
 		"username": {"testuser"},
