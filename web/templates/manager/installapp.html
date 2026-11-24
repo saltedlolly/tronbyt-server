@@ -91,7 +91,7 @@
             <p>{{ t .Localizer "Choose the device where you want to install this app." }}</p>
         </div>
         <form method="post"
-              action="/install/community/{{ .InstallAppSlug }}"
+              action="/apps/{{ .InstallAppSlug }}/install"
               class="install-device-grid">
             {{ range .InstallDevices }}
             <button type="submit"

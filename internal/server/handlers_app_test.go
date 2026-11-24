@@ -110,7 +110,7 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 		PreviewSquare: "solarbeams/solarbeams@64x64.webp",
 	}}
 
-	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+	req := httptest.NewRequest(http.MethodGet, "/apps/solarbeams/install", nil)
 	req.SetPathValue("app", "solarbeams")
 	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
 	rr := httptest.NewRecorder()
@@ -175,7 +175,7 @@ func TestHandleCommunityAppInstallGetWithoutDevicesOffersDeviceCreation(t *testi
 		Path: "system-apps/apps/solarbeams",
 	}}
 
-	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+	req := httptest.NewRequest(http.MethodGet, "/apps/solarbeams/install", nil)
 	req.SetPathValue("app", "solarbeams")
 	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
 	rr := httptest.NewRecorder()
@@ -200,7 +200,7 @@ func TestHandleCommunityAppInstallGetShowsChooserForOneCompatibleDevice(t *testi
 		Path: "system-apps/apps/solarbeams",
 	}}
 
-	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+	req := httptest.NewRequest(http.MethodGet, "/apps/solarbeams/install", nil)
 	req.SetPathValue("app", "solarbeams")
 	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
 	rr := httptest.NewRecorder()
@@ -236,7 +236,7 @@ func TestHandleCommunityAppInstallShowsIncompatibleSquareDevice(t *testing.T) {
 		Preview: "solarbeams/solarbeams.webp",
 	}}
 
-	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+	req := httptest.NewRequest(http.MethodGet, "/apps/solarbeams/install", nil)
 	req.SetPathValue("app", "solarbeams")
 	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
 	rr := httptest.NewRecorder()
@@ -394,7 +394,7 @@ func TestHandleCommunityAppInstallPost(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(appDir, "solar_beams.star"), []byte("def main(): pass\n"), 0644))
 
 	form := url.Values{"device_id": {device.ID}}
-	req := httptest.NewRequest(http.MethodPost, "/install/community/solarbeams", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/apps/solarbeams/install", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetPathValue("app", "solarbeams")
 	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
@@ -431,7 +431,7 @@ func TestHandleCommunityAppInstallPostRejectsIncompatibleSquareDevice(t *testing
 	}}
 
 	form := url.Values{"device_id": {device.ID}}
-	req := httptest.NewRequest(http.MethodPost, "/install/community/solarbeams", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/apps/solarbeams/install", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetPathValue("app", "solarbeams")
 	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
@@ -459,7 +459,7 @@ func TestHandleCommunityAppInstallRejectsUnknownDevice(t *testing.T) {
 
 	t.Run("device belonging to another user", func(t *testing.T) {
 		form := url.Values{"device_id": {"someone-elses-device"}}
-		req := httptest.NewRequest(http.MethodPost, "/install/community/solarbeams", strings.NewReader(form.Encode()))
+		req := httptest.NewRequest(http.MethodPost, "/apps/solarbeams/install", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.SetPathValue("app", "solarbeams")
 		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
@@ -1825,7 +1825,7 @@ func TestHandleCommunityAppInstallGetMissingApp(t *testing.T) {
 	}}
 
 	render := func(user *data.User) string {
-		req := httptest.NewRequest(http.MethodGet, "/install/community/brandnew", nil)
+		req := httptest.NewRequest(http.MethodGet, "/apps/brandnew/install", nil)
 		req.SetPathValue("app", "brandnew")
 		req = req.WithContext(context.WithValue(req.Context(), userContextKey, user))
 		rr := httptest.NewRecorder()
@@ -1852,7 +1852,7 @@ func TestHandleCommunityAppInstallGetMissingApp(t *testing.T) {
 func TestHandleCommunityAppInstallGetRejectsBadSlug(t *testing.T) {
 	s := newTestServer(t)
 	for _, slug := range []string{"", ".", "..", "a/b"} {
-		req := httptest.NewRequest(http.MethodGet, "/install/community/x", nil)
+		req := httptest.NewRequest(http.MethodGet, "/apps/x/install", nil)
 		req.SetPathValue("app", slug)
 		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &data.User{Username: "u"}))
 		rr := httptest.NewRecorder()
@@ -1874,7 +1874,7 @@ func TestHandleCommunityAppInstallGetNewerVersionNote(t *testing.T) {
 	user := data.User{Username: "admin", IsAdmin: true, Devices: []data.Device{{ID: "kitchen", Name: "Kitchen", Username: "admin"}}}
 
 	render := func(updated string) string {
-		req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams?updated="+updated, nil)
+		req := httptest.NewRequest(http.MethodGet, "/apps/solarbeams/install?updated="+updated, nil)
 		req.SetPathValue("app", "solarbeams")
 		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
 		rr := httptest.NewRecorder()
@@ -1900,7 +1900,7 @@ func TestHandleCommunityAppInstallGetNotesUnofficialStore(t *testing.T) {
 	}}
 	user := data.User{Username: "u"}
 	render := func() string {
-		req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+		req := httptest.NewRequest(http.MethodGet, "/apps/solarbeams/install", nil)
 		req.SetPathValue("app", "solarbeams")
 		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
 		rr := httptest.NewRecorder()
