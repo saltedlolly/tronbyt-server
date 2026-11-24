@@ -23,6 +23,14 @@
   font-size: 1.5rem;
 }
 
+.install-app-summary {
+  color: var(--muted-text);
+}
+
+.install-app-preview .install-app-description {
+  margin-top: 14px;
+}
+
 .install-app-description {
   font-size: 1.05rem;
   line-height: 1.5;
@@ -114,23 +122,6 @@
   top: 10px;
 }
 
-.install-device-app {
-  align-items: center;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-}
-
-.install-device-app > strong {
-  font-size: 1.15rem;
-}
-
-.install-device-app > span {
-  color: var(--muted-text);
-  font-size: 0.8rem;
-}
-
 .install-device-screen {
   align-items: center;
   background: #080808;
@@ -166,14 +157,19 @@
   width: 100%;
 }
 
+.install-device-details > strong {
+  font-size: 1.15rem;
+}
+
 .install-device-details > span {
   color: var(--muted-text);
   font-size: 0.85rem;
 }
 
-.install-device-details .install-device-incompatible {
+.install-device-incompatible {
   color: var(--danger-color, #b42318);
-  margin-top: 4px;
+  font-size: 0.85rem;
+  text-align: center;
 }
 
 @media (max-width: 480px) {

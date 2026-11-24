@@ -43,6 +43,9 @@
         <div class="install-app-preview">
             <div class="install-app-primary">
                 <h2>{{ .AppMetadata.Name }}</h2>
+                {{ if .AppMetadata.Summary }}
+                <p class="install-app-summary">{{ .AppMetadata.Summary }}</p>
+                {{ end }}
                 {{ if .AppMetadata.Desc }}
                 <p class="install-app-description">{{ .AppMetadata.Desc }}</p>
                 {{ end }}
@@ -102,9 +105,9 @@
                 {{ if .Installed }}
                 <span class="install-device-installed">{{ t $.Localizer "Installed" }}</span>
                 {{ end }}
-                <span class="install-device-app">
-                    <strong>{{ $.AppMetadata.Name }}</strong>
-                    {{ if $.AppMetadata.Summary }}<span>{{ $.AppMetadata.Summary }}</span>{{ end }}
+                <span class="install-device-details">
+                    <strong><i class="fa-solid fa-display" aria-hidden="true"></i> {{ t $.Localizer "Add to" }} {{ .Name }}</strong>
+                    <span>{{ t $.Localizer .DisplayLabel }}</span>
                 </span>
                 <span class="install-device-screen"
                       style="width: {{ .PreviewWidth }}px;
@@ -118,13 +121,9 @@
                     </span>
                     {{ end }}
                 </span>
-                <span class="install-device-details">
-                    <strong><i class="fa-solid fa-display" aria-hidden="true"></i> {{ t $.Localizer "Add to" }} {{ .Name }}</strong>
-                    <span>{{ t $.Localizer .DisplayLabel }}</span>
-                    {{ if not .Compatible }}
-                    <span class="install-device-incompatible">{{ t $.Localizer .IncompatibilityReason }}</span>
-                    {{ end }}
-                </span>
+                {{ if not .Compatible }}
+                <span class="install-device-incompatible">{{ t $.Localizer .IncompatibilityReason }}</span>
+                {{ end }}
             </button>
             {{ end }}
         </form>
