@@ -218,6 +218,21 @@ func (s *Server) handleAddAppPost(w http.ResponseWriter, r *http.Request) {
 	s.addAppToDevice(w, r, user, device, appName, appPath, notes, uinterval, displayTime)
 }
 
+// appUpdatedSinceStoreRefresh reports whether a link's "updated" time (Unix
+// seconds, from the App Viewer's catalogue) is newer than this server's copy
+// of the app store. It only decides whether to show a note, so a missing or
+// odd value just means no note.
+func (s *Server) appUpdatedSinceStoreRefresh(updated string) bool {
+	seconds, err := strconv.ParseInt(updated, 10, 64)
+	if err != nil || seconds <= 0 {
+		return false
+	}
+	s.systemAppsCacheMutex.RLock()
+	storeTime := s.systemAppsCommitTime
+	s.systemAppsCacheMutex.RUnlock()
+	return !storeTime.IsZero() && time.Unix(seconds, 0).After(storeTime)
+}
+
 func (s *Server) communityAppByFolder(folder string) *apps.AppMetadata {
 	if folder == "" || filepath.Base(folder) != folder || folder == "." {
 		return nil
@@ -304,9 +319,23 @@ func (s *Server) handleAppsViewerConnection(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r)
 	appSlug := r.PathValue("app")
+	if appSlug == "" || filepath.Base(appSlug) != appSlug || appSlug == "." || appSlug == ".." {
+		http.Error(w, "Invalid app name", http.StatusBadRequest)
+		return
+	}
+	officialStore := apps.UsesPublicAppsCatalog(s.Config.SystemAppsRepo)
+
+	// Opening this page never changes anything: an app that isn't in this
+	// server's copy of the app store yet only gets a message, and admins a
+	// button to refresh the app store themselves.
 	app := s.communityAppByFolder(appSlug)
 	if app == nil {
-		http.Error(w, "Community app not found on this server", http.StatusNotFound)
+		s.renderTemplate(w, r, "installapp", TemplateData{
+			User:                   user,
+			InstallAppSlug:         appSlug,
+			InstallAppMissing:      true,
+			InstallAppOfficialRepo: officialStore,
+		})
 		return
 	}
 	if app.Broken {
@@ -317,13 +346,15 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 	installDevices := s.communityInstallDevices(user.Devices, app)
 
 	s.renderTemplate(w, r, "installapp", TemplateData{
-		User:                user,
-		Devices:             user.Devices,
-		AppMetadata:         app,
-		InstallAppSlug:      appSlug,
-		InstallAppPublished: formatManifestDate(app.Published),
-		InstallAppUpdated:   formatManifestDate(app.Updated),
-		InstallDevices:      installDevices,
+		User:                   user,
+		Devices:                user.Devices,
+		AppMetadata:            app,
+		InstallAppSlug:         appSlug,
+		InstallAppPublished:    formatManifestDate(app.Published),
+		InstallAppUpdated:      formatManifestDate(app.Updated),
+		InstallDevices:         installDevices,
+		InstallAppNewer:        s.appUpdatedSinceStoreRefresh(r.URL.Query().Get("updated")),
+		InstallAppOfficialRepo: officialStore,
 	})
 }
 
@@ -425,7 +456,6 @@ func (s *Server) handleCommunityAppInstallPost(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *data.User, device *data.Device, appName, appPath, notes string, uinterval, displayTime int) {
-
 	var src *appSource
 	if !s.isExternalAppPath(appPath) {
 		var err error

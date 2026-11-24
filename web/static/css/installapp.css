@@ -190,3 +190,34 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.install-notice {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--primary-color);
+  border-radius: 6px;
+  margin-top: 20px;
+  padding: 12px 16px;
+}
+
+.install-notice p {
+  margin: 0 0 10px;
+}
+
+.install-store-note {
+  color: var(--muted-text);
+  font-size: 0.9rem;
+  margin-top: 16px;
+}
+
+.content form.install-refresh-form {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.install-refresh-status {
+  color: var(--muted-text);
+}

@@ -6,8 +6,39 @@
 <link rel="stylesheet" href="/static/css/installapp.css">
 <h1>{{ t .Localizer "Add to Tronbyt" }}</h1>
 {{ end }}
+{{ define "refresh_app_store" }}
+{{ if .User.IsAdmin }}
+<form method="post"
+      action="/refresh_system_repo"
+      class="install-refresh-form"
+      data-refreshing="{{ t .Localizer "Refreshing..." }}"
+      data-failed="{{ t .Localizer "Refresh failed. Try again, or check the server logs." }}">
+    <button type="submit" class="w3-button w3-blue">
+        <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> {{ t .Localizer "Refresh app store" }}
+    </button>
+    <span class="install-refresh-status" role="status" aria-live="polite"></span>
+</form>
+{{ else }}
+<p>{{ t .Localizer "Ask your server's admin to refresh the app store (Settings → Content and Firmware)." }}</p>
+{{ end }}
+{{ end }}
 {{ define "content" }}
 <div class="settings-page">
+    {{ if .InstallAppMissing }}
+    <section class="settings-card install-chooser-card install-missing">
+        <div class="settings-card-header">
+            <h2>{{ t .Localizer "This app isn't on your server yet" }}</h2>
+        </div>
+        <p>
+            {{ t .Localizer "Your server's copy of the app store doesn't have an app called" }} <code>{{ .InstallAppSlug }}</code>.
+            {{ t .Localizer "New apps arrive when the app store is refreshed: by hand, or every 12 hours if automatic updates are on." }}
+        </p>
+        {{ if not .InstallAppOfficialRepo }}
+        <p class="install-store-note">{{ t .Localizer "This server uses its own app store rather than the official Tronbyt one, so the app may not be in it." }}</p>
+        {{ end }}
+        {{ template "refresh_app_store" . }}
+    </section>
+{{ else }}
     <section class="settings-card install-chooser-card">
         <div class="install-app-preview">
             <div class="install-app-primary">
@@ -21,31 +52,47 @@
                     {{ if .AppMetadata.Author }}
                     <div>
                         <dt>{{ t .Localizer "Author" }}</dt>
-                        <dd>{{ .AppMetadata.Author }}</dd>
+                        <dd>
+                            {{ .AppMetadata.Author }}
+                        </dd>
                     </div>
                     {{ end }}
                     {{ if .InstallAppPublished }}
                     <div>
                         <dt>{{ t .Localizer "Published" }}</dt>
-                        <dd><time datetime="{{ .AppMetadata.Published }}">{{ .InstallAppPublished }}</time></dd>
+                        <dd>
+                            <time datetime="{{ .AppMetadata.Published }}">{{ .InstallAppPublished }}</time>
+                        </dd>
                     </div>
                     {{ end }}
                     {{ if .InstallAppUpdated }}
                     <div>
                         <dt>{{ t .Localizer "Last updated" }}</dt>
-                        <dd><time datetime="{{ .AppMetadata.Updated }}">{{ .InstallAppUpdated }}</time></dd>
+                        <dd>
+                            <time datetime="{{ .AppMetadata.Updated }}">{{ .InstallAppUpdated }}</time>
+                        </dd>
                     </div>
                     {{ end }}
                 </dl>
             </div>
         </div>
-
+        {{ if .InstallAppNewer }}
+        <div class="install-notice">
+            <p>{{ t .Localizer "A newer version of this app was published after your server's app store was last refreshed. You can install it now (it updates at the next refresh) or refresh first." }}</p>
+            {{ template "refresh_app_store" . }}
+        </div>
+        {{ end }}
+        {{ if not .InstallAppOfficialRepo }}
+        <p class="install-store-note">{{ t .Localizer "This server uses its own app store rather than the official Tronbyt one, so this app may differ from the one you saw." }}</p>
+        {{ end }}
         {{ if .InstallDevices }}
         <div class="settings-card-header install-device-question">
             <h2>{{ t .Localizer "Add to which device?" }}</h2>
             <p>{{ t .Localizer "Choose the device where you want to install this app." }}</p>
         </div>
-        <form method="post" action="/install/community/{{ .InstallAppSlug }}" class="install-device-grid">
+        <form method="post"
+              action="/install/community/{{ .InstallAppSlug }}"
+              class="install-device-grid">
             {{ range .InstallDevices }}
             <button type="submit"
                     name="device_id"
@@ -60,12 +107,14 @@
                     {{ if $.AppMetadata.Summary }}<span>{{ $.AppMetadata.Summary }}</span>{{ end }}
                 </span>
                 <span class="install-device-screen"
-                      style="width: {{ .PreviewWidth }}px; aspect-ratio: {{ .DisplayWidth }} / {{ .DisplayHeight }};">
+                      style="width: {{ .PreviewWidth }}px;
+                             aspect-ratio: {{ .DisplayWidth }} / {{ .DisplayHeight }}">
                     {{ if .PreviewURL }}
-                    <img src="{{ .PreviewURL }}" alt="{{ $.AppMetadata.Name }} preview on {{ .Name }}">
-                    {{ else }}
+                    <img src="{{ .PreviewURL }}"
+                         alt="{{ $.AppMetadata.Name }} preview on {{ .Name }}">
+                {{ else }}
                     <span class="install-preview-unavailable">
-                        {{ if .Compatible }}{{ t $.Localizer "Preview unavailable" }}{{ else }}{{ t $.Localizer "Incompatible" }}{{ end }}
+                    {{ if .Compatible }}{{ t $.Localizer "Preview unavailable" }}{{ else }}{{ t $.Localizer "Incompatible" }}{{ end }}
                     </span>
                     {{ end }}
                 </span>
@@ -79,7 +128,7 @@
             </button>
             {{ end }}
         </form>
-        {{ else }}
+    {{ else }}
         <p>{{ t .Localizer "You need to create a device before adding an app." }}</p>
         <div class="settings-actions">
             <a href="/devices/create" class="w3-button w3-green">
@@ -88,5 +137,30 @@
         </div>
         {{ end }}
     </section>
+    {{ end }}
 </div>
+<script>
+    // Refreshing is a deliberate click: the page itself never asks the server
+    // to update. After a refresh, reload to show the app if it has arrived.
+    document.querySelectorAll('.install-refresh-form').forEach(form => {
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            const button = form.querySelector('button');
+            const status = form.querySelector('.install-refresh-status');
+            button.disabled = true;
+            status.textContent = form.dataset.refreshing;
+            fetch(form.action, { method: 'POST', headers: { 'Accept': 'application/json' } })
+                .then(response => {
+                    if (!response.ok) throw new Error(String(response.status));
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete('updated');
+                    window.location.replace(url.href);
+                })
+                .catch(() => {
+                    status.textContent = form.dataset.failed;
+                    button.disabled = false;
+                });
+        });
+    });
+</script>
 {{ end }}

@@ -210,6 +210,9 @@ type TemplateData struct {
 	InstallAppPublished        string
 	InstallAppUpdated          string
 	InstallDevices             []CommunityInstallDevice
+	InstallAppMissing          bool // the app isn't in this server's app store (yet)
+	InstallAppNewer            bool // the link says the app changed after this server's app store was updated
+	InstallAppOfficialRepo     bool // the server uses the official tronbyt/apps app store
 
 	// OIDC Support
 	OIDCEnabled          bool

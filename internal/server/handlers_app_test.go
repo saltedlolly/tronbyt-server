@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -94,17 +95,15 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 		},
 	}
 	s.systemAppsCache = []apps.AppMetadata{{
-		Manifest: apps.Manifest{
-			ID:            "solar-beams",
-			Name:          "Solar Beams",
-			Author:        "brombromb",
-			Summary:       "Solar visualisation",
-			Desc:          "Kinetic visualisation of sunlight.",
-			Supports2x:    true,
-			Supports64x64: true,
-			Published:     "2025-01-20",
-			Updated:       "2026-05-15T00:04:16Z",
-		},
+		ID:            "solar-beams",
+		Name:          "Solar Beams",
+		Author:        "brombromb",
+		Summary:       "Solar visualisation",
+		Desc:          "Kinetic visualisation of sunlight.",
+		Supports2x:    true,
+		Supports64x64: true,
+		Published:     "2025-01-20",
+		Updated:       "2026-05-15T00:04:16Z",
 		Path:          "system-apps/apps/solarbeams",
 		Preview:       "solarbeams/solarbeams.webp",
 		Preview2x:     "solarbeams/solarbeams@2x.webp",
@@ -135,9 +134,9 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams?display=standard")
 	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams?display=wide")
 	assert.Contains(t, rr.Body.String(), "/preview/app/solar-beams?display=square")
-	assert.Contains(t, rr.Body.String(), "width: 128px; aspect-ratio: 64 / 32")
-	assert.Contains(t, rr.Body.String(), "width: 256px; aspect-ratio: 128 / 64")
-	assert.Contains(t, rr.Body.String(), "width: 128px; aspect-ratio: 64 / 64")
+	assert.Regexp(t, `width: 128px;\s+aspect-ratio: 64 / 32`, rr.Body.String())
+	assert.Regexp(t, `width: 256px;\s+aspect-ratio: 128 / 64`, rr.Body.String())
+	assert.Regexp(t, `width: 128px;\s+aspect-ratio: 64 / 64`, rr.Body.String())
 	assert.Contains(t, rr.Body.String(), "Add to which device?")
 	assert.Equal(t, 1, strings.Count(rr.Body.String(), `class="install-device-installed">Installed</span>`))
 	assert.NotContains(t, rr.Body.String(), "Add Solar Beams to which device?")
@@ -172,8 +171,8 @@ func TestHandleCommunityAppInstallGetWithoutDevicesOffersDeviceCreation(t *testi
 	s := newTestServer(t)
 	user := data.User{Username: "testuser"}
 	s.systemAppsCache = []apps.AppMetadata{{
-		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
-		Path:     "system-apps/apps/solarbeams",
+		ID: "solar-beams", Name: "Solar Beams",
+		Path: "system-apps/apps/solarbeams",
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
@@ -197,8 +196,8 @@ func TestHandleCommunityAppInstallGetShowsChooserForOneCompatibleDevice(t *testi
 		Devices:  []data.Device{{ID: "kitchen", Name: "Kitchen", Username: "testuser"}},
 	}
 	s.systemAppsCache = []apps.AppMetadata{{
-		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
-		Path:     "system-apps/apps/solarbeams",
+		ID: "solar-beams", Name: "Solar Beams",
+		Path: "system-apps/apps/solarbeams",
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
@@ -232,9 +231,9 @@ func TestHandleCommunityAppInstallShowsIncompatibleSquareDevice(t *testing.T) {
 		}},
 	}
 	s.systemAppsCache = []apps.AppMetadata{{
-		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
-		Path:     "system-apps/apps/solarbeams",
-		Preview:  "solarbeams/solarbeams.webp",
+		ID: "solar-beams", Name: "Solar Beams",
+		Path:    "system-apps/apps/solarbeams",
+		Preview: "solarbeams/solarbeams.webp",
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
@@ -385,12 +384,10 @@ func TestHandleCommunityAppInstallPost(t *testing.T) {
 	require.NoError(t, s.DB.Create(&device).Error)
 	user.Devices = []data.Device{device}
 	s.systemAppsCache = []apps.AppMetadata{{
-		Manifest: apps.Manifest{
-			ID:                  "solar-beams",
-			Name:                "Solar Beams",
-			RecommendedInterval: 5,
-		},
-		Path: "system-apps/apps/solarbeams",
+		ID:                  "solar-beams",
+		Name:                "Solar Beams",
+		RecommendedInterval: 5,
+		Path:                "system-apps/apps/solarbeams",
 	}}
 	appDir := filepath.Join(s.DataDir, "system-apps", "apps", "solarbeams")
 	require.NoError(t, os.MkdirAll(appDir, 0755))
@@ -429,8 +426,8 @@ func TestHandleCommunityAppInstallPostRejectsIncompatibleSquareDevice(t *testing
 	require.NoError(t, s.DB.Create(&device).Error)
 	user.Devices = []data.Device{device}
 	s.systemAppsCache = []apps.AppMetadata{{
-		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
-		Path:     "system-apps/apps/solarbeams",
+		ID: "solar-beams", Name: "Solar Beams",
+		Path: "system-apps/apps/solarbeams",
 	}}
 
 	form := url.Values{"device_id": {device.ID}}
@@ -449,27 +446,16 @@ func TestHandleCommunityAppInstallPostRejectsIncompatibleSquareDevice(t *testing
 	assert.Zero(t, count)
 }
 
-func TestHandleCommunityAppInstallRejectsUnknownAppAndDevice(t *testing.T) {
+func TestHandleCommunityAppInstallRejectsUnknownDevice(t *testing.T) {
 	s := newTestServer(t)
 	user := data.User{
 		Username: "testuser",
 		Devices:  []data.Device{{ID: "kitchen", Username: "testuser"}},
 	}
 	s.systemAppsCache = []apps.AppMetadata{{
-		Manifest: apps.Manifest{ID: "solar-beams", Name: "Solar Beams"},
-		Path:     "system-apps/apps/solarbeams",
+		ID: "solar-beams", Name: "Solar Beams",
+		Path: "system-apps/apps/solarbeams",
 	}}
-
-	t.Run("unknown app", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/install/community/unknown", nil)
-		req.SetPathValue("app", "unknown")
-		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
-		rr := httptest.NewRecorder()
-
-		s.handleCommunityAppInstallGet(rr, req)
-
-		assert.Equal(t, http.StatusNotFound, rr.Code)
-	})
 
 	t.Run("device belonging to another user", func(t *testing.T) {
 		form := url.Values{"device_id": {"someone-elses-device"}}
@@ -1827,4 +1813,103 @@ func TestExternalAppThumbnail_SingleFlightDeduplication(t *testing.T) {
 	for err := range errCh {
 		assert.NoError(t, err)
 	}
+}
+
+// An app that isn't in the server's app store yet gets a message, never an
+// automatic refresh. Only admins are offered the Refresh button.
+func TestHandleCommunityAppInstallGetMissingApp(t *testing.T) {
+	s := newTestServer(t)
+	s.systemAppsCache = []apps.AppMetadata{{
+		ID: "solar-beams", Name: "Solar Beams",
+		Path: "system-apps/apps/solarbeams",
+	}}
+
+	render := func(user *data.User) string {
+		req := httptest.NewRequest(http.MethodGet, "/install/community/brandnew", nil)
+		req.SetPathValue("app", "brandnew")
+		req = req.WithContext(context.WithValue(req.Context(), userContextKey, user))
+		rr := httptest.NewRecorder()
+		s.handleCommunityAppInstallGet(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		return rr.Body.String()
+	}
+
+	admin := render(&data.User{Username: "admin", IsAdmin: true})
+	assert.Contains(t, admin, "This app isn&#39;t on your server yet")
+	assert.Contains(t, admin, "<code>brandnew</code>")
+	assert.Contains(t, admin, `action="/refresh_system_repo"`)
+	assert.NotContains(t, admin, `name="device_id"`)
+
+	member := render(&data.User{Username: "member"})
+	assert.Contains(t, member, "This app isn&#39;t on your server yet")
+	assert.NotContains(t, member, `action="/refresh_system_repo"`)
+	assert.Contains(t, member, "Ask your server&#39;s admin to refresh the app store")
+
+	// Viewing the page left the app store as it was.
+	assert.Len(t, s.ListSystemApps(), 1)
+}
+
+func TestHandleCommunityAppInstallGetRejectsBadSlug(t *testing.T) {
+	s := newTestServer(t)
+	for _, slug := range []string{"", ".", "..", "a/b"} {
+		req := httptest.NewRequest(http.MethodGet, "/install/community/x", nil)
+		req.SetPathValue("app", slug)
+		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &data.User{Username: "u"}))
+		rr := httptest.NewRecorder()
+		s.handleCommunityAppInstallGet(rr, req)
+		assert.Equal(t, http.StatusBadRequest, rr.Code, slug)
+	}
+}
+
+// A link whose "updated" time is newer than the server's app store gets a
+// note, but the devices can still be chosen.
+func TestHandleCommunityAppInstallGetNewerVersionNote(t *testing.T) {
+	s := newTestServer(t)
+	s.systemAppsCache = []apps.AppMetadata{{
+		ID: "solar-beams", Name: "Solar Beams",
+		Path: "system-apps/apps/solarbeams",
+	}}
+	storeTime := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	s.systemAppsCommitTime = storeTime
+	user := data.User{Username: "admin", IsAdmin: true, Devices: []data.Device{{ID: "kitchen", Name: "Kitchen", Username: "admin"}}}
+
+	render := func(updated string) string {
+		req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams?updated="+updated, nil)
+		req.SetPathValue("app", "solarbeams")
+		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+		rr := httptest.NewRecorder()
+		s.handleCommunityAppInstallGet(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		return rr.Body.String()
+	}
+
+	newer := render(strconv.FormatInt(storeTime.Add(time.Hour).Unix(), 10))
+	assert.Contains(t, newer, "A newer version of this app was published")
+	assert.Contains(t, newer, `name="device_id"`)
+
+	for _, updated := range []string{strconv.FormatInt(storeTime.Add(-time.Hour).Unix(), 10), "", "soon", "-5"} {
+		assert.NotContains(t, render(updated), "A newer version of this app was published", updated)
+	}
+}
+
+func TestHandleCommunityAppInstallGetNotesUnofficialStore(t *testing.T) {
+	s := newTestServer(t)
+	s.systemAppsCache = []apps.AppMetadata{{
+		ID: "solar-beams", Name: "Solar Beams",
+		Path: "system-apps/apps/solarbeams",
+	}}
+	user := data.User{Username: "u"}
+	render := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/install/community/solarbeams", nil)
+		req.SetPathValue("app", "solarbeams")
+		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+		rr := httptest.NewRecorder()
+		s.handleCommunityAppInstallGet(rr, req)
+		return rr.Body.String()
+	}
+
+	s.Config.SystemAppsRepo = "https://github.com/someone/my-apps.git"
+	assert.Contains(t, render(), "uses its own app store")
+	s.Config.SystemAppsRepo = "https://github.com/tronbyt/apps.git"
+	assert.NotContains(t, render(), "uses its own app store")
 }
