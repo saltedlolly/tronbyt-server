@@ -449,7 +449,8 @@ button.action.w3-button.w3-red {
 }
 
 .night-mode-badge,
-.dim-mode-badge {
+.dim-mode-badge,
+.muted-badge {
   font-size: 0.5em;
   vertical-align: middle;
   color: var(--page-text);
@@ -465,6 +466,30 @@ button.action.w3-button.w3-red {
 
 .dim-mode-badge {
   background-color: color-mix(in srgb, var(--surface-bg) 86%, #728896 14%);
+}
+
+.muted-badge {
+  background-color: color-mix(in srgb, var(--surface-bg) 86%, #c93b3b 14%);
+}
+
+/* Newer firmware available: shown on the device card's Firmware button. */
+.firmware-update-pill {
+  margin-left: 6px;
+  font-size: 0.78em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--surface-bg) 60%, #2e9e5b 40%);
+  color: var(--page-text);
+  white-space: nowrap;
+}
+
+/* Keep each badge in one piece: when the heading runs out of room, the whole
+   badge moves to the next line instead of breaking across two. */
+.pinned-badge,
+.night-mode-badge,
+.dim-mode-badge,
+.muted-badge {
+  display: inline-block;
 }
 
 .status-badge.autopin {

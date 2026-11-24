@@ -1,15 +1,18 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -26,12 +29,92 @@ import (
 	"gorm.io/gorm"
 )
 
+// FirmwareReleaseInfo holds release metadata and notes.
+type FirmwareReleaseInfo struct {
+	TagName string `json:"tag_name"`
+	Name    string `json:"name"`
+	Body    string `json:"body"`
+	HTMLURL string `json:"html_url"`
+}
+
 // FirmwareReleasesToList is the number of releases fetched from the GitHub API.
 const FirmwareReleasesToList = 5
 
 // FirmwareReleasesAtStartup is the number of releases downloaded at server start.
 // The rest can be fetched on demand via the "update firmware" admin action.
 const FirmwareReleasesAtStartup = 2
+
+const firmwareAlphaReleaseTag = "alpha"
+
+type githubFirmwareAsset struct {
+	Name               string `json:"name"`
+	URL                string `json:"url"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+type githubFirmwareRelease struct {
+	TagName    string                `json:"tag_name"`
+	Name       string                `json:"name"`
+	Body       string                `json:"body"`
+	HTMLURL    string                `json:"html_url"`
+	Draft      bool                  `json:"draft"`
+	Prerelease bool                  `json:"prerelease"`
+	Assets     []githubFirmwareAsset `json:"assets"`
+}
+
+func (s *Server) includeFirmwareAlpha() bool {
+	return s.Config.FirmwareIncludeAlpha && s.Config.GitHubToken != ""
+}
+
+func draftFirmwareCacheIncomplete(releasesDir, tag string) bool {
+	if tag == "" {
+		return true
+	}
+	versionDir := filepath.Join(releasesDir, tag)
+	entries, err := os.ReadDir(versionDir)
+	if err != nil {
+		return true
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasSuffix(name, ".bin") || name == "tronberry" {
+			info, err := entry.Info()
+			if err == nil && info.Size() > 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+var firmwareVersionTagPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+// validFirmwareVersionTag reports whether a release tag is safe to use as a
+// firmware version directory name (semver or a short stable tag such as alpha).
+func validFirmwareVersionTag(version string) bool {
+	if semver.IsValid(version) {
+		return true
+	}
+	return firmwareVersionTagPattern.MatchString(version)
+}
+
+func compareFirmwareVersionDesc(a, b string) int {
+	aSemver := semver.IsValid(a)
+	bSemver := semver.IsValid(b)
+	if aSemver && bSemver {
+		return semver.Compare(b, a)
+	}
+	if aSemver && !bSemver {
+		return -1
+	}
+	if !aSemver && bSemver {
+		return 1
+	}
+	return strings.Compare(b, a)
+}
 
 func (s *Server) githubAPIBaseURL() string {
 	if s.githubAPIBase != "" {
@@ -40,37 +123,243 @@ func (s *Server) githubAPIBaseURL() string {
 	return "https://api.github.com"
 }
 
+// firmwareDownloadHTTPClient builds an HTTP client for release asset downloads.
+// GitHub draft (and private) assets redirect off api.github.com; Go strips the
+// Authorization header on cross-host redirects unless we re-attach it for
+// github.com and githubusercontent.com.
+func firmwareDownloadHTTPClient(token string, timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			if token == "" {
+				return nil
+			}
+			host := strings.ToLower(req.URL.Hostname())
+			if host == "github.com" || strings.HasSuffix(host, "githubusercontent.com") {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			return nil
+		},
+	}
+}
+
 // UpdateFirmwareBinaries downloads firmware binaries for the most recent
 // maxReleases releases. Asset downloads use the public browser download URL,
 // which does not count against the GitHub API rate limit; the API asset URL is
 // only used as a fallback for private repositories.
-func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
-	firmwareRepo := os.Getenv("FIRMWARE_REPO")
-	if firmwareRepo == "" {
-		firmwareRepo = "https://github.com/tronbyt/firmware-esp32"
+func parseOwnerRepo(repoURL string, defaultOwner, defaultRepo string) (string, string) {
+	if repoURL == "" {
+		return defaultOwner, defaultRepo
 	}
-
-	owner := "tronbyt"
-	repo := "firmware-esp32"
-
-	if strings.Contains(firmwareRepo, "github.com/") {
-		parts := strings.Split(strings.Split(firmwareRepo, "github.com/")[1], "/")
+	if strings.Contains(repoURL, "github.com/") {
+		parts := strings.Split(strings.Split(repoURL, "github.com/")[1], "/")
 		if len(parts) >= 2 {
-			owner = parts[0]
-			repo = strings.TrimSuffix(parts[1], ".git")
+			return parts[0], strings.TrimSuffix(parts[1], ".git")
 		}
 	}
+	return defaultOwner, defaultRepo
+}
 
-	// Read stored ETag
+func (s *Server) applyGithubFirmwareRelease(
+	release githubFirmwareRelease,
+	releasesDir, defaultRepo string,
+	mapping map[string]string,
+	client *http.Client,
+	token string,
+) bool {
+	draftWithToken := release.Draft && token != ""
+	if release.TagName == "" || !validFirmwareVersionTag(release.TagName) {
+		if release.Draft {
+			slog.Warn("Skipping draft release without a usable tag", "name", release.Name, "tag", release.TagName)
+		}
+		return true
+	}
+
+	versionDir := filepath.Join(releasesDir, release.TagName)
+	if err := os.MkdirAll(versionDir, 0755); err != nil {
+		slog.Error("Failed to create version dir", "version", release.TagName, "error", err)
+		return false
+	}
+
+	info := FirmwareReleaseInfo{
+		TagName: release.TagName,
+		Name:    release.Name,
+		Body:    release.Body,
+		HTMLURL: release.HTMLURL,
+	}
+	if metaBytes, err := json.Marshal(info); err == nil {
+		_ = os.WriteFile(filepath.Join(versionDir, "release.json"), metaBytes, 0644)
+		_ = os.WriteFile(filepath.Join(versionDir, fmt.Sprintf("release-%s.json", defaultRepo)), metaBytes, 0644)
+	}
+
+	if release.Draft {
+		slog.Info("Downloading draft firmware release", "tag", release.TagName, "name", release.Name)
+	}
+
+	complete := true
+	for _, asset := range release.Assets {
+		localName, ok := mapping[asset.Name]
+		if !ok {
+			continue
+		}
+
+		localPath := filepath.Join(versionDir, localName)
+		if info, err := os.Stat(localPath); err == nil && info.Size() > 0 {
+			continue // Already exists and is not empty
+		}
+
+		slog.Info("Downloading firmware asset", "version", release.TagName, "asset", asset.Name)
+
+		downloadAsset := func(downloadURL string, useAPIEndpoint bool) bool {
+			dReq, err := http.NewRequest(http.MethodGet, downloadURL, nil)
+			if err != nil {
+				slog.Error("Failed to create firmware download request", "asset", asset.Name, "error", err)
+				return false
+			}
+			if useAPIEndpoint {
+				dReq.Header.Set("Accept", "application/octet-stream")
+				if token != "" {
+					dReq.Header.Set("Authorization", "Bearer "+token)
+				}
+			}
+
+			dResp, err := client.Do(dReq)
+			if err != nil {
+				slog.Error("Failed to download firmware asset", "asset", asset.Name, "error", err)
+				return false
+			}
+			defer func() {
+				if err := dResp.Body.Close(); err != nil {
+					slog.Error("Failed to close response body", "asset", asset.Name, "error", err)
+				}
+			}()
+
+			if dResp.StatusCode != http.StatusOK {
+				slog.Error("Failed to download firmware asset", "asset", asset.Name, "status", dResp.StatusCode)
+				return false
+			}
+
+			tempPath := localPath + ".tmp"
+			outFile, err := os.Create(tempPath)
+			if err != nil {
+				slog.Error("Failed to create temp firmware file", "file", tempPath, "error", err)
+				return false
+			}
+
+			if _, err := io.Copy(outFile, dResp.Body); err != nil {
+				_ = outFile.Close()
+				_ = os.Remove(tempPath)
+				slog.Error("Failed to write firmware file", "file", localPath, "error", err)
+				return false
+			}
+			if err := outFile.Close(); err != nil {
+				_ = os.Remove(tempPath)
+				slog.Error("Failed to close temp firmware file", "file", tempPath, "error", err)
+				return false
+			}
+
+			content, err := os.ReadFile(tempPath)
+			if err != nil {
+				_ = os.Remove(tempPath)
+				slog.Error("Failed to read temp firmware file", "file", tempPath, "error", err)
+				return false
+			}
+			if !firmware.LooksLikeFirmware(content) {
+				_ = os.Remove(tempPath)
+				slog.Error("Downloaded content is not a firmware binary", "asset", asset.Name)
+				return false
+			}
+
+			if err := os.Rename(tempPath, localPath); err != nil {
+				slog.Error("Failed to rename firmware file", "from", tempPath, "to", localPath, "error", err)
+				_ = os.Remove(tempPath)
+				return false
+			}
+			return true
+		}
+
+		var downloaded bool
+		if draftWithToken {
+			downloaded = downloadAsset(asset.URL, true)
+		} else {
+			downloaded = downloadAsset(asset.BrowserDownloadURL, false)
+			if !downloaded && token != "" {
+				slog.Info("Retrying firmware download via API endpoint", "version", release.TagName, "asset", asset.Name)
+				downloaded = downloadAsset(asset.URL, true)
+			}
+		}
+		if !downloaded {
+			complete = false
+		}
+	}
+	return complete
+}
+
+func (s *Server) syncFirmwareDraftReleaseByTag(
+	owner, repo, defaultRepo string,
+	mapping map[string]string,
+	client *http.Client,
+	token, releasesDir string,
+) {
+	tag := firmwareAlphaReleaseTag
+	if !validFirmwareVersionTag(tag) || !draftFirmwareCacheIncomplete(releasesDir, tag) {
+		return
+	}
+
+	apiURL := fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", s.githubAPIBaseURL(), owner, repo, url.PathEscape(tag))
+	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	if err != nil {
+		slog.Warn("Failed to create draft firmware release request", "tag", tag, "error", err)
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Warn("Failed to fetch draft firmware release", "tag", tag, "error", err)
+		return
+	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			slog.Error("Failed to close response body", "error", err)
+		}
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		slog.Warn("Draft firmware release not available", "repo", repo, "tag", tag, "status", resp.StatusCode)
+		return
+	}
+
+	var release githubFirmwareRelease
+	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+		slog.Warn("Failed to decode draft firmware release", "tag", tag, "error", err)
+		return
+	}
+	s.applyGithubFirmwareRelease(release, releasesDir, defaultRepo, mapping, client, token)
+}
+
+// downloadReleasesFromRepo downloads assets for the most recent releases from a specified GitHub repository.
+func (s *Server) downloadReleasesFromRepo(repoURL string, defaultOwner, defaultRepo string, etagKey string, mapping map[string]string, maxReleases int) error {
+	owner, repo := parseOwnerRepo(repoURL, defaultOwner, defaultRepo)
+
+	includeAlpha := s.includeFirmwareAlpha()
+
+	// Each depth (startup and manual update) keeps its own ETag. Alpha sync
+	// is part of the key so a 304 from a pass without alpha does not block a
+	// later FIRMWARE_INCLUDE_ALPHA fetch over the same GitHub list.
+	etagKey = fmt.Sprintf("%s_top%d_alpha%t", etagKey, maxReleases, includeAlpha)
+
 	var storedETag string
-	if val, err := s.getSetting("firmware_releases_etag"); err == nil {
+	if val, err := s.getSetting(etagKey); err == nil {
 		storedETag = val
 	}
 
-	// Fetch last 5 releases
-	url := fmt.Sprintf("%s/repos/%s/%s/releases?per_page=5", s.githubAPIBaseURL(), owner, repo)
+	listURL := fmt.Sprintf("%s/repos/%s/%s/releases?per_page=5", s.githubAPIBaseURL(), owner, repo)
 
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	req, err := http.NewRequest(http.MethodGet, listURL, nil)
 	if err != nil {
 		return err
 	}
@@ -95,49 +384,85 @@ func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
 		}
 	}()
 
+	downloadClient := firmwareDownloadHTTPClient(token, 30*time.Second)
+
+	releasesDir := filepath.Join(s.DataDir, "firmware", "releases")
+	if err := os.MkdirAll(releasesDir, 0755); err != nil {
+		return err
+	}
+
 	if resp.StatusCode == http.StatusNotModified {
-		slog.Info("Firmware releases not modified (ETag match)")
+		slog.Info("Firmware releases not modified (ETag match)", "repo", repo)
+		if includeAlpha && token != "" {
+			s.syncFirmwareDraftReleaseByTag(owner, repo, defaultRepo, mapping, downloadClient, token, releasesDir)
+		}
 		return nil
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		// If we hit a rate limit (403) or other error, check if we have any cached firmware.
-		// If so, we can proceed without failing completely.
 		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-			releasesDir := filepath.Join(s.DataDir, "firmware", "releases")
 			if entries, err := os.ReadDir(releasesDir); err == nil && len(entries) > 0 {
-				slog.Warn("GitHub API rate limit exceeded. Using cached firmware releases.", "count", len(entries))
+				slog.Warn("GitHub API rate limit exceeded. Using cached firmware releases.", "repo", repo, "count", len(entries))
+				if includeAlpha && token != "" {
+					s.syncFirmwareDraftReleaseByTag(owner, repo, defaultRepo, mapping, downloadClient, token, releasesDir)
+				}
 				return nil
 			}
 		}
-		return fmt.Errorf("GitHub API returned %d", resp.StatusCode)
+		return fmt.Errorf("GitHub API returned %d for %s/%s", resp.StatusCode, owner, repo)
 	}
 
-	// Save new ETag
-	newETag := resp.Header.Get("ETag")
-	if newETag != "" {
-		if err := s.setSetting("firmware_releases_etag", newETag); err != nil {
-			slog.Error("Failed to save firmware ETag setting", "error", err)
-		}
-	}
-
-	var releases []struct {
-		TagName string `json:"tag_name"`
-		Assets  []struct {
-			Name               string `json:"name"`
-			URL                string `json:"url"`                  // API URL
-			BrowserDownloadURL string `json:"browser_download_url"` // Direct download URL (not rate limited)
-		} `json:"assets"`
-	}
+	var releases []githubFirmwareRelease
 	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
 		return err
 	}
 
-	baseFirmwareDir := filepath.Join(s.DataDir, "firmware")
-	releasesDir := filepath.Join(baseFirmwareDir, "releases")
-	if err := os.MkdirAll(releasesDir, 0755); err != nil {
-		return err
+	// The ETag is saved only once every wanted file is on disk. Otherwise the
+	// next check gets a 304 and never retries a download that failed.
+	complete := true
+	downloaded := 0
+	for _, release := range releases {
+		if release.Draft && !includeAlpha {
+			continue
+		}
+		if release.TagName == "" || !validFirmwareVersionTag(release.TagName) {
+			if release.Draft {
+				slog.Warn("Skipping draft release without a usable tag", "name", release.Name, "repo", repo)
+			}
+			continue
+		}
+		if downloaded >= maxReleases {
+			break
+		}
+		downloaded++
+		if !s.applyGithubFirmwareRelease(release, releasesDir, defaultRepo, mapping, downloadClient, token) {
+			complete = false
+		}
 	}
+
+	if newETag := resp.Header.Get("ETag"); newETag != "" && complete {
+		if err := s.setSetting(etagKey, newETag); err != nil {
+			slog.Error("Failed to save firmware ETag setting", "key", etagKey, "error", err)
+		}
+	} else if !complete {
+		slog.Warn("Some firmware downloads failed; they will be retried on the next check", "repo", repo)
+	}
+
+	if includeAlpha && token != "" {
+		s.syncFirmwareDraftReleaseByTag(owner, repo, defaultRepo, mapping, downloadClient, token, releasesDir)
+	}
+	return nil
+}
+
+// UpdateFirmwareBinaries downloads firmware binaries for the most recent
+// maxReleases releases. Asset downloads use the public browser download URL,
+// which does not count against the GitHub API rate limit; the API asset URL is
+// only used as a fallback for private repositories.
+func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
+	s.firmwareUpdateMutex.Lock()
+	defer s.firmwareUpdateMutex.Unlock()
+
+	baseFirmwareDir := filepath.Join(s.DataDir, "firmware")
 
 	// Cleanup old custom firmware uploads
 	if files, err := os.ReadDir(baseFirmwareDir); err == nil {
@@ -158,8 +483,8 @@ func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
 		}
 	}
 
-	// Mapping of asset names to local names
-	mapping := map[string]string{
+	// Mapping of asset names to local names for ESP32
+	espMapping := map[string]string{
 		// OTA firmware binaries (app only, flashable at 0x10000)
 		"tidbyt-gen1_firmware.bin":               "tidbyt-gen1.bin",
 		"tidbyt-gen1_swap_firmware.bin":          "tidbyt-gen1_swap.bin",
@@ -169,121 +494,53 @@ func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
 		"tronbyt-s3-wide_firmware.bin":           "tronbyt-s3-wide.bin",
 		"matrixportal-s3_firmware.bin":           "matrixportal-s3.bin",
 		"matrixportal-s3-square_firmware.bin":    "matrixportal-s3-square.bin",
+		"matrixportal-s3-wide_firmware.bin":      "matrixportal-s3-wide.bin",
 		"matrixportal-s3-waveshare_firmware.bin": "matrixportal-s3-waveshare.bin",
 		"waveshare-s3_firmware.bin":              "waveshare-s3.bin",
+		"waveshare-s3-wide_firmware.bin":         "waveshare-s3-wide.bin",
 		// Merged binaries (bootloader + partition + app, flashable at 0x0)
 		"tidbyt-gen1_merged.bin":            "tidbyt-gen1_merged.bin",
 		"tronbyt-s3_merged.bin":             "tronbyt-S3_merged.bin",
 		"matrixportal-s3_merged.bin":        "matrixportal-s3_merged.bin",
 		"matrixportal-s3-square_merged.bin": "matrixportal-s3-square_merged.bin",
+		"matrixportal-s3-wide_merged.bin":   "matrixportal-s3-wide_merged.bin",
 		"waveshare-s3_merged.bin":           "waveshare-s3_merged.bin",
+		"waveshare-s3-wide_merged.bin":      "waveshare-s3-wide_merged.bin",
 	}
 
-	for i, release := range releases {
-		if i >= maxReleases {
-			break
-		}
-
-		versionDir := filepath.Join(releasesDir, release.TagName)
-		if err := os.MkdirAll(versionDir, 0755); err != nil {
-			slog.Error("Failed to create version dir", "version", release.TagName, "error", err)
-			continue
-		}
-
-		// Iterate over assets and download them if they are missing or empty.
-
-		for _, asset := range release.Assets {
-			localName, ok := mapping[asset.Name]
-			if !ok {
-				continue
-			}
-
-			localPath := filepath.Join(versionDir, localName)
-			if info, err := os.Stat(localPath); err == nil && info.Size() > 0 {
-				continue // Already exists and is not empty
-			}
-
-			slog.Info("Downloading firmware asset", "version", release.TagName, "asset", asset.Name)
-
-			downloadAsset := func(downloadURL string, useAPIEndpoint bool) bool {
-				dReq, err := http.NewRequest(http.MethodGet, downloadURL, nil)
-				if err != nil {
-					slog.Error("Failed to create firmware download request", "asset", asset.Name, "error", err)
-					return false
-				}
-				if useAPIEndpoint {
-					dReq.Header.Set("Accept", "application/octet-stream")
-					if token != "" {
-						dReq.Header.Set("Authorization", "Bearer "+token)
-					}
-				}
-
-				dResp, err := client.Do(dReq)
-				if err != nil {
-					slog.Error("Failed to download firmware asset", "asset", asset.Name, "error", err)
-					return false
-				}
-				defer func() {
-					if err := dResp.Body.Close(); err != nil {
-						slog.Error("Failed to close response body", "asset", asset.Name, "error", err)
-					}
-				}()
-
-				if dResp.StatusCode != http.StatusOK {
-					slog.Error("Failed to download firmware asset", "asset", asset.Name, "status", dResp.StatusCode)
-					return false
-				}
-
-				tempPath := localPath + ".tmp"
-				outFile, err := os.Create(tempPath)
-				if err != nil {
-					slog.Error("Failed to create temp firmware file", "file", tempPath, "error", err)
-					return false
-				}
-
-				if _, err := io.Copy(outFile, dResp.Body); err != nil {
-					_ = outFile.Close()
-					_ = os.Remove(tempPath)
-					slog.Error("Failed to write firmware file", "file", localPath, "error", err)
-					return false
-				}
-				if err := outFile.Close(); err != nil {
-					_ = os.Remove(tempPath)
-					slog.Error("Failed to close temp firmware file", "file", tempPath, "error", err)
-					return false
-				}
-
-				content, err := os.ReadFile(tempPath)
-				if err != nil {
-					_ = os.Remove(tempPath)
-					slog.Error("Failed to read temp firmware file", "file", tempPath, "error", err)
-					return false
-				}
-				if !firmware.LooksLikeFirmware(content) {
-					_ = os.Remove(tempPath)
-					slog.Error("Downloaded content is not a firmware binary", "asset", asset.Name)
-					return false
-				}
-
-				if err := os.Rename(tempPath, localPath); err != nil {
-					slog.Error("Failed to rename firmware file", "from", tempPath, "to", localPath, "error", err)
-					_ = os.Remove(tempPath)
-					return false
-				}
-				return true
-			}
-
-			// Prefer the browser download URL: it redirects to S3 and does not
-			// count against the GitHub API rate limit. Fall back to the API
-			// asset endpoint for private repositories.
-			if !downloadAsset(asset.BrowserDownloadURL, false) && token != "" {
-				slog.Info("Retrying firmware download via API endpoint", "version", release.TagName, "asset", asset.Name)
-				downloadAsset(asset.URL, true)
-			}
+	firmwareRepo := os.Getenv("FIRMWARE_REPO")
+	var espErr error
+	if firmwareRepo != "none" {
+		espErr = s.downloadReleasesFromRepo(firmwareRepo, "tronbyt", "firmware-esp32", "firmware_releases_etag", espMapping, maxReleases)
+		if espErr != nil {
+			slog.Error("Failed to update ESP32 firmware binaries", "error", espErr)
 		}
 	}
 
-	// Update version file to point to the latest tag
+	// Mapping of asset names to local names for Tronberry (Raspberry Pi)
+	tronberryMapping := map[string]string{
+		"tronberry": "tronberry",
+	}
+
+	tronberryRepo := os.Getenv("TRONBERRY_REPO")
+	var tbErr error
+	if tronberryRepo != "none" {
+		tbErr = s.downloadReleasesFromRepo(tronberryRepo, "tronbyt", "tronberry", "tronberry_releases_etag", tronberryMapping, maxReleases)
+		if tbErr != nil {
+			slog.Error("Failed to update Tronberry firmware binaries", "error", tbErr)
+		}
+	}
+
+	if espErr != nil && tbErr != nil {
+		return fmt.Errorf("failed to update firmware binaries: esp32: %v; tronberry: %v", espErr, tbErr)
+	}
+	if espErr != nil && tronberryRepo == "none" {
+		return espErr
+	}
+	if tbErr != nil && firmwareRepo == "none" {
+		return tbErr
+	}
+
 	return nil
 }
 
@@ -302,19 +559,302 @@ func (s *Server) GetAvailableFirmwareVersions() []string {
 	}
 
 	slices.SortFunc(versions, func(a, b string) int {
-		return semver.Compare(b, a) // Descending order
+		return compareFirmwareVersionDesc(a, b)
 	})
 
 	return versions
 }
 
+// GetAvailableFirmwareVersionsForDevice returns all available firmware versions
+// that include a binary suitable for the given device.
+func (s *Server) GetAvailableFirmwareVersionsForDevice(device *data.Device) []string {
+	if device == nil {
+		return s.GetAvailableFirmwareVersions()
+	}
+
+	binName := device.Type.FirmwareFilename(device.SwapColors)
+	if binName == "" {
+		return nil
+	}
+
+	releasesDir := filepath.Join(s.DataDir, "firmware", "releases")
+	entries, err := os.ReadDir(releasesDir)
+	if err != nil {
+		return nil
+	}
+
+	var versions []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			binPath := filepath.Join(releasesDir, entry.Name(), binName)
+			if info, err := os.Stat(binPath); err == nil && info.Size() > 0 {
+				versions = append(versions, entry.Name())
+			}
+		}
+	}
+
+	slices.SortFunc(versions, func(a, b string) int {
+		return compareFirmwareVersionDesc(a, b)
+	})
+
+	return versions
+}
+
+// GetLatestFirmwareVersionForDevice returns the latest stable semver firmware
+// version for the given device. Non-semver tags (e.g. draft alpha builds) are
+// omitted so they never become the default flash/OTA selection.
+func (s *Server) GetLatestFirmwareVersionForDevice(device *data.Device) string {
+	for _, v := range s.GetAvailableFirmwareVersionsForDevice(device) {
+		if semver.IsValid(v) {
+			return v
+		}
+	}
+	return ""
+}
+
+// FirmwareUpdateForDevice returns the newest firmware version this server has
+// for device when it is newer than the version the device last reported, or
+// "" when the device is up to date, its version is unknown, or it takes
+// neither Tronbyt firmware nor Tronberry.
+func (s *Server) FirmwareUpdateForDevice(device *data.Device) string {
+	current := installedFirmwareVersion(device)
+	if current == "" {
+		return ""
+	}
+	latest := s.GetLatestFirmwareVersionForDevice(device)
+	if !semver.IsValid(latest) || semver.Compare(latest, current) <= 0 {
+		return ""
+	}
+	return latest
+}
+
+// FirmwareUpToDateForDevice reports whether device last reported the newest
+// firmware version this server has, or a newer one. It is false when the
+// device's version is unknown or the server has no firmware for it.
+func (s *Server) FirmwareUpToDateForDevice(device *data.Device) bool {
+	current := installedFirmwareVersion(device)
+	if current == "" {
+		return false
+	}
+	latest := s.GetLatestFirmwareVersionForDevice(device)
+	return semver.IsValid(latest) && semver.Compare(current, latest) >= 0
+}
+
+// installedFirmwareVersion returns the firmware version device last reported,
+// with a "v" prefix to match release tags, or "" when it is unknown, not a
+// semantic version, or the device takes neither Tronbyt firmware nor
+// Tronberry (Raspberry Pi).
+func installedFirmwareVersion(device *data.Device) string {
+	if device == nil || (!device.Type.SupportsFirmware() && !device.Type.IsRaspberryPi()) {
+		return ""
+	}
+	current := device.Info.FirmwareVersion
+	if current != "" && !strings.HasPrefix(current, "v") {
+		current = "v" + current
+	}
+	if !semver.IsValid(current) {
+		return ""
+	}
+	return current
+}
+
+// isTronberryDevice reports whether the device is a Raspberry Pi or Tronberry device.
+func isTronberryDevice(device *data.Device) bool {
+	if device == nil {
+		return false
+	}
+	return device.Type == data.DeviceRaspberryPi ||
+		device.Type == data.DeviceRaspberryPiWide ||
+		device.Type == data.DeviceRaspberryPiSquare ||
+		strings.EqualFold(device.Info.FirmwareType, "Tronberry")
+}
+
+// GetFirmwareReleaseInfo returns metadata and release notes for a firmware release version.
+// It checks local cache (release.json) first, then queries the GitHub API if needed.
+func (s *Server) GetFirmwareReleaseInfo(version string) (*FirmwareReleaseInfo, error) {
+	return s.GetFirmwareReleaseInfoForDevice(nil, version)
+}
+
+// GetFirmwareReleaseInfoForDevice returns device-aware metadata and release notes for a firmware release version.
+func (s *Server) GetFirmwareReleaseInfoForDevice(device *data.Device, version string) (*FirmwareReleaseInfo, error) {
+	if version == "" {
+		return nil, errors.New("empty version")
+	}
+	cleanVersion := filepath.Base(version)
+	if !validFirmwareVersionTag(cleanVersion) || cleanVersion != version || strings.ContainsAny(version, `/\`) {
+		return nil, errors.New("invalid version")
+	}
+
+	versionDir, err := securejoin.SecureJoin(filepath.Join(s.DataDir, "firmware", "releases"), cleanVersion)
+	if err != nil {
+		return nil, err
+	}
+
+	isTronberry := isTronberryDevice(device)
+	targetRepo := "firmware-esp32"
+	if isTronberry {
+		targetRepo = "tronberry"
+	}
+
+	// 1. Check local repo-specific release file, then fallback to release.json
+	repoSpecificPath := filepath.Join(versionDir, fmt.Sprintf("release-%s.json", targetRepo))
+	if data, err := os.ReadFile(repoSpecificPath); err == nil {
+		var info FirmwareReleaseInfo
+		if err := json.Unmarshal(data, &info); err == nil && (info.Body != "" || info.TagName != "") {
+			return &info, nil
+		}
+	}
+
+	releasePath := filepath.Join(versionDir, "release.json")
+	if data, err := os.ReadFile(releasePath); err == nil {
+		var info FirmwareReleaseInfo
+		if err := json.Unmarshal(data, &info); err == nil && (info.Body != "" || info.TagName != "") {
+			return &info, nil
+		}
+	}
+
+	// 2. Fetch from GitHub API (try device-specific repo first)
+	firmwareRepo := os.Getenv("FIRMWARE_REPO")
+	owner, repo := parseOwnerRepo(firmwareRepo, "tronbyt", "firmware-esp32")
+
+	tronberryRepo := os.Getenv("TRONBERRY_REPO")
+	tbOwner, tbRepo := parseOwnerRepo(tronberryRepo, "tronbyt", "tronberry")
+
+	fetchRelease := func(o, r string) *FirmwareReleaseInfo {
+		apiURL := fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", s.githubAPIBaseURL(), o, r, url.PathEscape(cleanVersion))
+		req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+		if err != nil {
+			return nil
+		}
+		if s.Config.GitHubToken != "" {
+			req.Header.Set("Authorization", "Bearer "+s.Config.GitHubToken)
+		}
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil
+		}
+		defer func() {
+			if err := resp.Body.Close(); err != nil {
+				slog.Error("Failed to close response body", "error", err)
+			}
+		}()
+
+		if resp.StatusCode == http.StatusOK {
+			var info FirmwareReleaseInfo
+			if err := json.NewDecoder(resp.Body).Decode(&info); err == nil {
+				if err := os.MkdirAll(versionDir, 0755); err == nil {
+					if metaBytes, err := json.Marshal(info); err == nil {
+						_ = os.WriteFile(filepath.Join(versionDir, fmt.Sprintf("release-%s.json", r)), metaBytes, 0644)
+						_ = os.WriteFile(releasePath, metaBytes, 0644)
+					}
+				}
+				return &info
+			}
+		}
+		return nil
+	}
+
+	if isTronberry {
+		if info := fetchRelease(tbOwner, tbRepo); info != nil {
+			return info, nil
+		}
+		if info := fetchRelease(owner, repo); info != nil {
+			return info, nil
+		}
+	} else {
+		if info := fetchRelease(owner, repo); info != nil {
+			return info, nil
+		}
+		if info := fetchRelease(tbOwner, tbRepo); info != nil {
+			return info, nil
+		}
+	}
+
+	fallbackOwner, fallbackRepo := owner, repo
+	if isTronberry {
+		fallbackOwner, fallbackRepo = tbOwner, tbRepo
+	} else {
+		relDir := filepath.Join(s.DataDir, "firmware", "releases", version)
+		if _, err := os.Stat(filepath.Join(relDir, data.DeviceRaspberryPi.FirmwareFilename(false))); err == nil {
+			if _, espErr := os.Stat(filepath.Join(relDir, data.DeviceTidbytGen1.FirmwareFilename(false))); os.IsNotExist(espErr) {
+				fallbackOwner, fallbackRepo = tbOwner, tbRepo
+			}
+		}
+	}
+
+	return &FirmwareReleaseInfo{
+		TagName: version,
+		HTMLURL: fmt.Sprintf("https://github.com/%s/%s/releases/tag/%s", fallbackOwner, fallbackRepo, version),
+	}, nil
+}
+
+// GetAllAvailableFirmwareReleaseNotesForDevice retrieves cached release notes for all currently available firmware versions for a specific device.
+func (s *Server) GetAllAvailableFirmwareReleaseNotesForDevice(device *data.Device) map[string]FirmwareReleaseInfo {
+	versions := s.GetAvailableFirmwareVersions()
+	notes := make(map[string]FirmwareReleaseInfo)
+	targetRepo := "firmware-esp32"
+	if isTronberryDevice(device) {
+		targetRepo = "tronberry"
+	}
+
+	for _, v := range versions {
+		repoPath := filepath.Join(s.DataDir, "firmware", "releases", v, fmt.Sprintf("release-%s.json", targetRepo))
+		if data, err := os.ReadFile(repoPath); err == nil {
+			var info FirmwareReleaseInfo
+			if err := json.Unmarshal(data, &info); err == nil && (info.Body != "" || info.TagName != "") {
+				notes[v] = info
+				continue
+			}
+		}
+		releasePath := filepath.Join(s.DataDir, "firmware", "releases", v, "release.json")
+		if data, err := os.ReadFile(releasePath); err == nil {
+			var info FirmwareReleaseInfo
+			if err := json.Unmarshal(data, &info); err == nil && (info.Body != "" || info.TagName != "") {
+				notes[v] = info
+			}
+		}
+	}
+	return notes
+}
+
+// GetAllAvailableFirmwareReleaseNotes retrieves cached release notes for all currently available firmware versions.
+func (s *Server) GetAllAvailableFirmwareReleaseNotes() map[string]FirmwareReleaseInfo {
+	return s.GetAllAvailableFirmwareReleaseNotesForDevice(nil)
+}
+
+// handleFirmwareReleaseNotes serves JSON release notes for a specified firmware version.
+func (s *Server) handleFirmwareReleaseNotes(w http.ResponseWriter, r *http.Request) {
+	version := r.URL.Query().Get("version")
+	if version == "" {
+		http.Error(w, "version parameter required", http.StatusBadRequest)
+		return
+	}
+	cleanVersion := filepath.Base(version)
+	if !validFirmwareVersionTag(cleanVersion) || cleanVersion != version || strings.ContainsAny(version, `/\`) {
+		http.Error(w, "invalid version parameter", http.StatusBadRequest)
+		return
+	}
+
+	device := GetDevice(r)
+	info, err := s.GetFirmwareReleaseInfoForDevice(device, cleanVersion)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(info)
+}
+
+// handleFirmwareGenerateGet renders the firmware generation and flashing view for a device.
 func (s *Server) handleFirmwareGenerateGet(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r)
 	device := GetDevice(r)
 
 	// Check firmware availability
 	// Default to latest
-	version := s.GetLatestFirmwareVersion()
+	version := s.GetLatestFirmwareVersionForDevice(device)
 	binsAvailable := false
 
 	if version != "" {
@@ -331,18 +871,40 @@ func (s *Server) handleFirmwareGenerateGet(w http.ResponseWriter, r *http.Reques
 	if strings.Contains(imgURL, "localhost") || strings.Contains(imgURL, "127.0.0.1") {
 		urlWarning = "localhost"
 	}
+
+	firmwareRepoURL := os.Getenv("FIRMWARE_REPO")
+	defaultOwner, defaultRepo := "tronbyt", "firmware-esp32"
+	if device != nil && device.Type.IsRaspberryPi() {
+		firmwareRepoURL = os.Getenv("TRONBERRY_REPO")
+		defaultOwner, defaultRepo = "tronbyt", "tronberry"
+	}
+	owner, repo := parseOwnerRepo(firmwareRepoURL, defaultOwner, defaultRepo)
+	releasesURL := fmt.Sprintf("https://github.com/%s/%s/releases", owner, repo)
+
 	s.renderTemplate(w, r, "firmware", TemplateData{
-		User:                      user,
-		Device:                    device,
-		FirmwareBinsAvailable:     binsAvailable,
-		FirmwareVersion:           version,
-		AvailableFirmwareVersions: s.GetAvailableFirmwareVersions(),
-		DeviceTypeChoices:         s.getDeviceTypeChoices(localizer),
-		Localizer:                 localizer,
-		URLWarning:                urlWarning,
+		User:                       user,
+		Device:                     device,
+		FirmwareBinsAvailable:      binsAvailable,
+		FirmwareVersion:            version,
+		FirmwareReleasesURL:        releasesURL,
+		AvailableFirmwareVersions:  s.GetAvailableFirmwareVersionsForDevice(device),
+		FirmwareReleases:           s.GetAllAvailableFirmwareReleaseNotesForDevice(device),
+		DeviceTypeChoices:          s.getDeviceTypeChoices(localizer),
+		Localizer:                  localizer,
+		URLWarning:                 urlWarning,
+		FirmwareVersionSelectID:    "ota_firmware_version_select",
+		CustomFirmwareFileInputID:  "ota_custom_firmware_file",
+		FirmwareOTAFormID:          "device_firmware_ota_form",
+		ShowOTAReleaseNotes:        true,
+		FirmwareReleaseNotesPrefix: "ota_",
+		FirmwareOTAFullSection:     true,
+		FirmwareInstalledVersion:   installedFirmwareVersion(device),
+		FirmwareUpToDate:           s.FirmwareUpToDateForDevice(device),
+		FirmwareUpdateVersion:      s.FirmwareUpdateForDevice(device),
 	})
 }
 
+// handleFirmwareGeneratePost handles building and downloading customized firmware binaries.
 func (s *Server) handleFirmwareGeneratePost(w http.ResponseWriter, r *http.Request) {
 	device := GetDevice(r)
 
@@ -359,7 +921,7 @@ func (s *Server) handleFirmwareGeneratePost(w http.ResponseWriter, r *http.Reque
 	}
 
 	if version == "" {
-		version = s.GetLatestFirmwareVersion() // Default to latest
+		version = s.GetLatestFirmwareVersionForDevice(device) // Default to latest
 	}
 
 	if version == "" {
@@ -409,6 +971,138 @@ func (s *Server) handleFirmwareGeneratePost(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// otaBaseURL returns the base URL the device should download firmwarePath
+// (such as "/static/firmware/releases/v1.7.5/tidbyt-gen2.bin") from.
+//
+// The browser may reach the server at an address the device can't use (such
+// as localhost, an https proxy with a certificate the device can't verify, or
+// a VPN name), so the address the device uses comes first: the URL it reports,
+// then its configured URL. If that is plain http but the browser is on https
+// at a host name the device can reach (the same name, or one that resolves to
+// the device's IP when the device connects by address), with a publicly trusted
+// certificate, the browser's address is used instead, so the firmware is
+// downloaded over https wherever the device can verify it. A VPN-only or other
+// name the device cannot resolve is not used when the device uses a LAN address.
+// The browser's address is also the last resort when the device has no usable
+// URL.
+func (s *Server) otaBaseURL(r *http.Request, device *data.Device, firmwarePath string) string {
+	deviceBase := ""
+	if device.Info.ImageURL != nil {
+		deviceBase = deviceURLBase(*device.Info.ImageURL)
+	}
+	if deviceBase == "" {
+		deviceBase = deviceURLBase(device.ImgURL)
+	}
+	if strings.HasPrefix(deviceBase, "https://") {
+		return deviceBase
+	}
+
+	browserBase := strings.TrimRight(s.GetBaseURL(r), "/")
+	if deviceBase == "" {
+		return browserBase
+	}
+	if strings.HasPrefix(browserBase, "https://") && s.otaHostsCompatible(r.Context(), browserBase, deviceBase) &&
+		s.firmwareURLTrusted(r.Context(), browserBase+firmwarePath) {
+		return browserBase
+	}
+	return deviceBase
+}
+
+// sameHostname reports whether two base URLs have the same host name, ignoring
+// scheme and port.
+func sameHostname(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil || ua.Hostname() == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Hostname(), ub.Hostname())
+}
+
+// otaHostsCompatible reports whether the device can reach the browser's host
+// for firmware download: the host names match, or the device uses an IP address
+// and the browser's host name resolves to that IP (such as sslip.io for a
+// public IP).
+func (s *Server) otaHostsCompatible(ctx context.Context, browserBase, deviceBase string) bool {
+	if sameHostname(browserBase, deviceBase) {
+		return true
+	}
+	deviceHost := baseURLHostname(deviceBase)
+	if deviceHost == "" {
+		return false
+	}
+	deviceIP := net.ParseIP(deviceHost)
+	if deviceIP == nil {
+		return false
+	}
+	browserHost := baseURLHostname(browserBase)
+	if browserHost == "" {
+		return false
+	}
+	lookup := s.otaHostLookup
+	if lookup == nil {
+		lookup = defaultOTAHostLookup
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ips, err := lookup(ctx, browserHost)
+	if err != nil {
+		return false
+	}
+	for _, ip := range ips {
+		if ip.Equal(deviceIP) {
+			return true
+		}
+	}
+	return false
+}
+
+func baseURLHostname(base string) string {
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	return u.Hostname()
+}
+
+func defaultOTAHostLookup(ctx context.Context, host string) ([]net.IP, error) {
+	var resolver net.Resolver
+	return resolver.LookupIP(ctx, "ip", host)
+}
+
+// firmwareURLTrusted reports whether fileURL can be fetched over https with a
+// certificate from a public certificate authority, which the device firmware
+// can verify too (it uses a bundle of common root certificates).
+func (s *Server) firmwareURLTrusted(ctx context.Context, fileURL string) bool {
+	client := http.Client{Timeout: 5 * time.Second}
+	if s.otaCheckClient != nil {
+		client = *s.otaCheckClient
+	}
+	// A redirect could lead somewhere the device can't follow; don't trust it.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, fileURL, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Info("Not using the browser's https address for OTA", "url", fileURL, "error", err)
+		return false
+	}
+	if err := resp.Body.Close(); err != nil {
+		slog.Debug("Failed to close OTA check response body", "error", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		slog.Info("Not using the browser's https address for OTA", "url", fileURL, "status", resp.StatusCode)
+		return false
+	}
+	return true
+}
+
+// handleTriggerOTA stages an over-the-air update for a device and triggers an immediate reboot/poll.
 func (s *Server) handleTriggerOTA(w http.ResponseWriter, r *http.Request) {
 	device := GetDevice(r)
 
@@ -460,8 +1154,8 @@ func (s *Server) handleTriggerOTA(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			baseURL := s.GetBaseURL(r)
-			updateURL = fmt.Sprintf("%s/static/firmware/%s", strings.TrimRight(baseURL, "/"), tempFilename)
+			firmwarePath := "/static/firmware/" + url.PathEscape(tempFilename)
+			updateURL = s.otaBaseURL(r, device, firmwarePath) + firmwarePath
 			slog.Info("Custom firmware uploaded", "device", device.ID, "url", updateURL)
 		}
 	}
@@ -469,7 +1163,7 @@ func (s *Server) handleTriggerOTA(w http.ResponseWriter, r *http.Request) {
 	if updateURL == "" {
 		version := r.FormValue("version")
 		if version == "" {
-			version = s.GetLatestFirmwareVersion() // Default to latest
+			version = s.GetLatestFirmwareVersionForDevice(device) // Default to latest for this device
 		}
 
 		if version == "" {
@@ -502,8 +1196,8 @@ func (s *Server) handleTriggerOTA(w http.ResponseWriter, r *http.Request) {
 		// We need to serve this file via HTTP.
 		// Existing /static/firmware/ maps to DataDir/firmware.
 		// So we can access it via /static/firmware/releases/<version>/<binName>
-		baseURL := s.GetBaseURL(r)
-		updateURL = fmt.Sprintf("%s/static/firmware/releases/%s/%s", strings.TrimRight(baseURL, "/"), url.PathEscape(version), url.PathEscape(binName))
+		urlPath := fmt.Sprintf("/static/firmware/releases/%s/%s", url.PathEscape(version), url.PathEscape(binName))
+		updateURL = s.otaBaseURL(r, device, urlPath) + urlPath
 	}
 
 	if _, err := gorm.G[data.Device](s.DB).Where("id = ?", device.ID).Update(r.Context(), "pending_update_url", updateURL); err != nil {
@@ -512,6 +1206,10 @@ func (s *Server) handleTriggerOTA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	device.PendingUpdateURL = updateURL
+
+	// Drop any half-open WebSocket so a powered-off device cannot consume and
+	// clear the staged URL on a dead connection before it comes back online.
+	s.disconnectDeviceWS(device.ID)
 
 	// Notify Device (to wake up WS loop)
 	payload := map[string]string{"ota_url": updateURL}
@@ -527,9 +1225,10 @@ func (s *Server) handleTriggerOTA(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) GetLatestFirmwareVersion() string {
-	versions := s.GetAvailableFirmwareVersions()
-	if len(versions) > 0 {
-		return versions[0]
+	for _, v := range s.GetAvailableFirmwareVersions() {
+		if semver.IsValid(v) {
+			return v
+		}
 	}
 	return ""
 }

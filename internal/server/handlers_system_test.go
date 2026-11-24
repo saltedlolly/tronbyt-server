@@ -1,9 +1,15 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestHandleHealth(t *testing.T) {
@@ -24,4 +30,110 @@ func TestHandleHealth(t *testing.T) {
 		t.Errorf("handler returned unexpected body: got %v want %v",
 			rr.Body.String(), expected)
 	}
+}
+
+func TestWithSystemAppsRefreshSerializesRefreshes(t *testing.T) {
+	s := newTestServer(t)
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondEntered := make(chan struct{})
+	results := make(chan error, 2)
+	var calls atomic.Int32
+
+	go func() {
+		results <- s.withSystemAppsRefresh(func() error {
+			calls.Add(1)
+			close(firstEntered)
+			<-releaseFirst
+			return nil
+		})
+	}()
+
+	<-firstEntered
+	go func() {
+		results <- s.withSystemAppsRefresh(func() error {
+			calls.Add(1)
+			close(secondEntered)
+			return nil
+		})
+	}()
+
+	select {
+	case <-secondEntered:
+		t.Fatal("second refresh started before the first refresh completed")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	require.Equal(t, int32(1), calls.Load())
+	close(releaseFirst)
+
+	select {
+	case <-secondEntered:
+	case <-time.After(time.Second):
+		t.Fatal("second refresh did not start after the first refresh completed")
+	}
+
+	require.NoError(t, <-results)
+	require.NoError(t, <-results)
+	require.Equal(t, int32(2), calls.Load())
+}
+
+func TestWithSystemAppsRefreshReturnsRefreshError(t *testing.T) {
+	s := newTestServer(t)
+	want := errors.New("refresh failed")
+
+	err := s.withSystemAppsRefresh(func() error { return want })
+
+	require.ErrorIs(t, err, want)
+}
+
+func TestRefreshSystemAppsIfEnabledFollowsRuntimePreference(t *testing.T) {
+	s := newTestServer(t)
+	var refreshes atomic.Int32
+	refresh := func() error {
+		refreshes.Add(1)
+		return nil
+	}
+
+	s.refreshSystemAppsIfEnabled(refresh)
+	require.Equal(t, int32(0), refreshes.Load())
+
+	s.systemAppsAutoRefresh.Store(true)
+	s.refreshSystemAppsIfEnabled(refresh)
+	require.Equal(t, int32(1), refreshes.Load())
+
+	s.systemAppsAutoRefresh.Store(false)
+	s.refreshSystemAppsIfEnabled(refresh)
+	require.Equal(t, int32(1), refreshes.Load())
+}
+
+func TestRunEveryRunsRepeatedlyAndStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := make(chan struct{}, 10)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		runEvery(ctx, 10*time.Millisecond, func() { calls <- struct{}{} })
+	}()
+
+	for range 3 {
+		select {
+		case <-calls:
+		case <-time.After(time.Second):
+			t.Fatal("scheduled check did not run")
+		}
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("scheduled check did not stop after cancellation")
+	}
+}
+
+func TestScheduledChecksRunHourly(t *testing.T) {
+	require.Equal(t, 12*time.Hour, scheduledCheckInterval)
+	require.Equal(t, scheduledCheckInterval, systemAppsAutoRefreshInterval)
 }

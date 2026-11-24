@@ -81,6 +81,108 @@
   padding-top: 14px;
 }
 
+.settings-debug-device {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-debug-app {
+  border: 1px solid color-mix(in srgb, var(--border-color, #d6d6d6) 80%, transparent);
+  border-radius: 10px;
+  padding: 0 12px;
+  background: color-mix(in srgb, var(--surface-bg, #fff) 92%, var(--border-color, #d6d6d6));
+}
+
+.settings-debug-app-summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 0;
+  font-weight: 600;
+}
+
+.settings-debug-app-summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-debug-app-title {
+  min-width: 0;
+}
+
+.settings-debug-app-meta {
+  font-weight: 400;
+  font-size: 0.9rem;
+  color: var(--muted-text, #666);
+}
+
+.settings-debug-app-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.settings-debug-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-debug-subheading {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--page-text);
+}
+
+.settings-debug-subheading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.settings-debug-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-debug-refresh-btn .fa-spin {
+  animation: settings-debug-spin 0.9s linear infinite;
+}
+
+@keyframes settings-debug-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.settings-debug-output {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--flash-bg, #f8fafc);
+  color: var(--page-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 24rem;
+  overflow: auto;
+}
+
 .settings-form,
 .settings-field-list {
   display: flex;
@@ -117,6 +219,42 @@
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
+}
+
+.settings-repo-url-row {
+  flex-wrap: nowrap;
+}
+
+.settings-repo-url-row .settings-repo-url-input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+}
+
+.settings-repo-url-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.settings-repo-url-actions form {
+  display: flex;
+  margin: 0;
+}
+
+.settings-repo-url-actions .w3-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+
+.settings-icon-button {
+  min-width: 2.5rem;
+  padding-left: 12px;
+  padding-right: 12px;
 }
 
 .settings-actions {
@@ -209,6 +347,30 @@
 
 .settings-note-danger {
   color: var(--danger-text);
+}
+
+.settings-info-box {
+  display: block;
+  grid-column: 1 / -1;
+  width: 100%;
+  box-sizing: border-box;
+  background-color: var(--flash-bg);
+  border-left: 4px solid var(--primary-color, #0284c7);
+  border-radius: 6px;
+  padding: 12px 16px;
+  color: var(--flash-text, var(--page-text));
+  margin-bottom: 8px;
+}
+
+.settings-info-box p {
+  margin: 0;
+  color: inherit;
+  line-height: 1.5;
+  max-width: none;
+}
+
+.settings-save-status:empty {
+  display: none;
 }
 
 .settings-grid-compact {
@@ -340,3 +502,23 @@
   }
 }
 
+/* App usage sharing choice on the first-admin setup form. */
+.usage-sharing-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  max-width: 42rem;
+}
+
+.usage-sharing-option .w3-check {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.usage-sharing-help {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.9em;
+  font-weight: 400;
+  color: var(--muted-text, #666);
+}

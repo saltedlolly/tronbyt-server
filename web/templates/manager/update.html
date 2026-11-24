@@ -6,6 +6,35 @@
 <link rel="stylesheet" href="/static/css/update-simple.css">
 <script src="/static/js/location.js"></script>
 <script>
+    // Show the time, or the offset and limits, that a schedule boundary uses.
+    document.addEventListener('DOMContentLoaded', () => {
+        function updateSunPreview(trigger) {
+            const preview = trigger.querySelector('[data-sun-preview]');
+            if (!preview) {
+                return;
+            }
+            const kind = trigger.querySelector('[data-trigger-kind]').value;
+            if (kind !== 'sunrise' && kind !== 'sunset') {
+                preview.textContent = '';
+                return;
+            }
+            const time = kind === 'sunrise' ? preview.dataset.sunriseTime : preview.dataset.sunsetTime;
+            const label = kind === 'sunrise' ? preview.dataset.sunriseLabel : preview.dataset.sunsetLabel;
+            preview.textContent = time ? `${label}: ${time}` : '';
+        }
+
+        document.querySelectorAll('[data-schedule-trigger]').forEach((trigger) => {
+            const kind = trigger.querySelector('[data-trigger-kind]');
+            const sync = () => {
+                trigger.querySelector('[data-trigger-time]').hidden = kind.value !== 'time';
+                trigger.querySelector('[data-trigger-sun]').hidden = kind.value !== 'sunrise' && kind.value !== 'sunset';
+                updateSunPreview(trigger);
+            };
+            kind.addEventListener('change', sync);
+            sync();
+        });
+    });
+
     const defaultBrightnessScale = '{{ .DefaultBrightnessScale }}';
 
     function getBrightnessScaleValues() {
@@ -140,6 +169,87 @@
                         </select>
                     </div>
                 </div>
+                {{ if .Device.SupportsAudio }}
+                <div class="settings-field-row">
+                    <div class="settings-field-label">
+                        <label for="audio_capability">{{ t .Localizer "Audio Capability" }}</label>
+                    </div>
+                    <div class="settings-field-control">
+                        {{ $currentAudioCap := "auto" }}
+                        {{ if .Device.AudioCapability }}
+                        {{ $currentAudioCap = printf "%s" (deref .Device.AudioCapability) }}
+                        {{ end }}
+                        <select name="audio_capability" id="audio_capability" class="settings-input">
+                            <option value="auto" {{ if eq $currentAudioCap "auto" }}selected{{ end }}>
+                                {{ t .Localizer "Default" }} ({{ .Device.Type.DefaultAudioCapability }})
+                            </option>
+                            <option value="none" {{ if eq $currentAudioCap "none" }}selected{{ end }}>{{ t .Localizer "Disabled / None" }}</option>
+                            <option value="piezo" {{ if eq $currentAudioCap "piezo" }}selected{{ end }}>
+                                {{ t .Localizer "Piezo Buzzer (Tones)" }}
+                            </option>
+                            <option value="full" {{ if eq $currentAudioCap "full" }}selected{{ end }}>
+                                {{ t .Localizer "Full Speaker (Audio / Streaming)" }}
+                            </option>
+                        </select>
+                        <p class="settings-help">
+                            {{ t .Localizer "Configure sound hardware for this device. Piezo buzzers (e.g. Tidbyt Gen 2) play tone melodies. Full speakers (e.g. Raspberry Pi / Tronberry or I2S DAC) support audio files and custom uploads." }}
+                        </p>
+                    </div>
+                </div>
+                {{ end }}
+                {{ if .Device.HasSpeaker }}
+                <div class="settings-field-row" id="volume_control_row">
+                    <div class="settings-field-label">
+                        <label for="volume">{{ t .Localizer "Speaker Volume" }}</label>
+                    </div>
+                    <div class="settings-field-control">
+                        <div class="range-container">
+                            <input type="range"
+                                   name="volume"
+                                   id="volume"
+                                   min="0"
+                                   max="100"
+                                   step="5"
+                                   value="{{ .Device.GetVolume }}"
+                                   oninput="this.nextElementSibling.value = this.value; sendVolumeToDevice(this.value)">
+                            <output class="range-output">{{ .Device.GetVolume }}</output>
+                        </div>
+                        <p class="settings-help">{{ t .Localizer "Set playback volume for sound notifications and chimes (0–100%)." }}</p>
+                    </div>
+                </div>
+                <div class="settings-field-row" id="test_sound_row">
+                    <div class="settings-field-label">
+                        <label for="test_sound_select">{{ t .Localizer "Test Sound" }}</label>
+                    </div>
+                    <div class="settings-field-control">
+                        <div class="test-sound-container"
+                             style="display: flex;
+                                    gap: 8px;
+                                    align-items: center;
+                                    flex-wrap: wrap">
+                            <select id="test_sound_select"
+                                    class="settings-input"
+                                    style="max-width: 200px">
+                                <option value="default:chime">{{ t .Localizer "Chime" }}</option>
+                                <option value="default:ding">{{ t .Localizer "Ding" }}</option>
+                                <option value="default:bell">{{ t .Localizer "Bell" }}</option>
+                                <option value="default:pop">{{ t .Localizer "Pop" }}</option>
+                                <option value="default:alert">{{ t .Localizer "Alert" }}</option>
+                                <option value="default:tron">{{ t .Localizer "Tron Bit" }}</option>
+                            </select>
+                            <button type="button"
+                                    class="w3-button w3-blue w3-round"
+                                    onclick="triggerDeviceTestSound('{{ .Device.ID }}')">
+                                <i class="fa-solid fa-volume-high"></i> {{ t .Localizer "Play on Device" }}
+                            </button>
+                            <span id="test-sound-status" style="font-size: 0.9em; margin-left: 4px;"></span>
+                        </div>
+                        <p class="settings-help">
+                            {{ t .Localizer "Send an instant test chime to verify speaker output and volume levels on this device." }}
+                        </p>
+                    </div>
+                </div>
+                {{ end }}
                 <div class="settings-field-row">
                     <div class="settings-field-label">
                         <label for="require_api_key">{{ t .Localizer "Require API Key" }}</label>
@@ -381,26 +491,30 @@
                     </div>
                     <div class="settings-field-row">
                         <div class="settings-field-label">
-                            <label for="night_start">{{ t .Localizer "Night Start Time" }}</label>
+                            <label for="night_start_kind">{{ t .Localizer "Night Start Time" }}</label>
                         </div>
                         <div class="settings-field-control">
-                            <input type="time"
-                                   name="night_start"
-                                   id="night_start"
-                                   value="{{ if .Device.NightStart }}{{ .Device.NightStart }}{{ else }}22:00{{ end }}"
-                                   class="settings-input">
+                            {{ template "schedule_trigger" dict "Prefix" "night_start" "Label" (t .Localizer "Night Start Time") "TimeField" "night_start" "TimeValue" (or .Device.NightStart "22:00") "Trigger" .Device.NightSchedule.Start "Kinds" "time,sunset,sunrise" "DefaultKind" "time" "HasCoordinates" .Device.HasCoordinates "SunTodayOK" .SunTodayOK "SunToday" .SunToday "Localizer" .Localizer }}
+                            {{ if not .Device.HasCoordinates }}
+                            <p class="settings-help">{{ t .Localizer "Set this device's location to use sunrise and sunset." }}</p>
+                            {{ end }}
                         </div>
                     </div>
                     <div class="settings-field-row">
                         <div class="settings-field-label">
-                            <label for="night_end">{{ t .Localizer "Night End Time" }}</label>
+                            <label for="night_end_kind">{{ t .Localizer "Night End Time" }}</label>
                         </div>
                         <div class="settings-field-control">
-                            <input type="time"
-                                   name="night_end"
-                                   id="night_end"
-                                   value="{{ if .Device.NightEnd }}{{ .Device.NightEnd }}{{ else }}06:00{{ end }}"
-                                   class="settings-input">
+                            {{ template "schedule_trigger" dict "Prefix" "night_end" "Label" (t .Localizer "Night End Time") "TimeField" "night_end" "TimeValue" (or .Device.NightEnd "06:00") "Trigger" .Device.NightSchedule.End "Kinds" "time,sunrise,sunset" "DefaultKind" "time" "HasCoordinates" .Device.HasCoordinates "SunTodayOK" .SunTodayOK "SunToday" .SunToday "Localizer" .Localizer }}
+                        </div>
+                    </div>
+                    <div class="settings-field-row">
+                        <div class="settings-field-label">
+                            <label for="night_weekend_end_kind">{{ t .Localizer "Night End on Weekends" }}</label>
+                        </div>
+                        <div class="settings-field-control">
+                            {{ template "schedule_trigger" dict "Prefix" "night_weekend_end" "Label" (t .Localizer "Night End on Weekends") "TimeField" "night_weekend_end_time" "TimeValue" (or (and .Device.NightSchedule.WeekendEnd .Device.NightSchedule.WeekendEnd.Time) "08:00") "Trigger" .Device.NightSchedule.WeekendEnd "Kinds" ",time,sunrise,sunset" "DefaultKind" "" "HasCoordinates" .Device.HasCoordinates "SunTodayOK" .SunTodayOK "SunToday" .SunToday "Localizer" .Localizer }}
+                            <p class="settings-help">{{ t .Localizer "Weekend ends apply on Saturday and Sunday mornings." }}</p>
                         </div>
                     </div>
                     <div class="settings-field-row">
@@ -456,6 +570,41 @@
                             </select>
                         </div>
                     </div>
+                    {{ if .Device.HasSpeaker }}
+                    <div class="settings-field-row">
+                        <div class="settings-field-label">
+                            <label for="night_mode_volume">{{ t .Localizer "Night Mode Volume" }}</label>
+                        </div>
+                        <div class="settings-field-control">
+                            <div class="range-container">
+                                <input type="range"
+                                       name="night_mode_volume"
+                                       id="night_mode_volume"
+                                       min="0"
+                                       max="100"
+                                       step="5"
+                                       value="{{ .Device.GetNightModeVolume }}"
+                                       oninput="this.nextElementSibling.value = this.value">
+                                <output class="range-output">{{ .Device.GetNightModeVolume }}</output>
+                            </div>
+                            <p class="settings-help">{{ t .Localizer "Set playback volume during night mode (0–100%)." }}</p>
+                        </div>
+                    </div>
+                    <div class="settings-field-row">
+                        <div class="settings-field-label">
+                            <label for="night_mode_mute">{{ t .Localizer "Mute in Night Mode" }}</label>
+                        </div>
+                        <div class="settings-field-control">
+                            <input type="checkbox"
+                                   name="night_mode_mute"
+                                   id="night_mode_mute"
+                                   {{ if .Device.NightModeMute }}
+                                   checked
+                                   {{ end }}>
+                            <p class="settings-help">{{ t .Localizer "Disable all sound notifications during night mode." }}</p>
+                        </div>
+                    </div>
+                    {{ end }}
                 </div>
             </div>
             <div class="settings-card-subsection">
@@ -479,15 +628,27 @@
                     </div>
                     <div class="settings-field-row">
                         <div class="settings-field-label">
-                            <label for="dim_time">{{ t .Localizer "Dim Start Time" }}</label>
+                            <label for="dim_start_kind">{{ t .Localizer "Dim Start Time" }}</label>
                         </div>
                         <div class="settings-field-control">
-                            <input type="time"
-                                   name="dim_time"
-                                   id="dim_time"
-                                   value="{{ if .Device.DimTime }}{{ .Device.DimTime }}{{ else }}18:00{{ end }}"
-                                   class="settings-input">
-                            <p class="settings-help">{{ t .Localizer "Dim mode ends at Night End Time (if set) or 6:00 AM by default." }}</p>
+                            {{ template "schedule_trigger" dict "Prefix" "dim_start" "Label" (t .Localizer "Dim Start Time") "TimeField" "dim_time" "TimeValue" (or (derefOr .Device.DimTime "") "18:00") "Trigger" .Device.DimSchedule.Start "Kinds" "time,sunset,sunrise" "DefaultKind" "time" "HasCoordinates" .Device.HasCoordinates "SunTodayOK" .SunTodayOK "SunToday" .SunToday "Localizer" .Localizer }}
+                        </div>
+                    </div>
+                    <div class="settings-field-row">
+                        <div class="settings-field-label">
+                            <label for="dim_end_kind">{{ t .Localizer "Dim End Time" }}</label>
+                        </div>
+                        <div class="settings-field-control">
+                            {{ template "schedule_trigger" dict "Prefix" "dim_end" "Label" (t .Localizer "Dim End Time") "TimeField" "dim_end_time" "TimeValue" (or (and .Device.DimSchedule.End .Device.DimSchedule.End.Time) "23:00") "Trigger" .Device.DimSchedule.End "Kinds" "night_end,time,sunrise,sunset" "DefaultKind" "night_end" "HasCoordinates" .Device.HasCoordinates "SunTodayOK" .SunTodayOK "SunToday" .SunToday "Localizer" .Localizer }}
+                            <p class="settings-help">{{ t .Localizer "By default dim mode ends when night mode ends." }}</p>
+                        </div>
+                    </div>
+                    <div class="settings-field-row">
+                        <div class="settings-field-label">
+                            <label for="dim_weekend_end_kind">{{ t .Localizer "Dim End on Weekends" }}</label>
+                        </div>
+                        <div class="settings-field-control">
+                            {{ template "schedule_trigger" dict "Prefix" "dim_weekend_end" "Label" (t .Localizer "Dim End on Weekends") "TimeField" "dim_weekend_end_time" "TimeValue" (or (and .Device.DimSchedule.WeekendEnd .Device.DimSchedule.WeekendEnd.Time) "08:00") "Trigger" .Device.DimSchedule.WeekendEnd "Kinds" ",night_end,time,sunrise,sunset" "DefaultKind" "" "HasCoordinates" .Device.HasCoordinates "SunTodayOK" .SunTodayOK "SunToday" .SunToday "Localizer" .Localizer }}
                         </div>
                     </div>
                     <div class="settings-field-row">
@@ -522,6 +683,41 @@
                             </select>
                         </div>
                     </div>
+                    {{ if .Device.HasSpeaker }}
+                    <div class="settings-field-row">
+                        <div class="settings-field-label">
+                            <label for="dim_mode_volume">{{ t .Localizer "Dim Mode Volume" }}</label>
+                        </div>
+                        <div class="settings-field-control">
+                            <div class="range-container">
+                                <input type="range"
+                                       name="dim_mode_volume"
+                                       id="dim_mode_volume"
+                                       min="0"
+                                       max="100"
+                                       step="5"
+                                       value="{{ .Device.GetDimModeVolume }}"
+                                       oninput="this.nextElementSibling.value = this.value">
+                                <output class="range-output">{{ .Device.GetDimModeVolume }}</output>
+                            </div>
+                            <p class="settings-help">{{ t .Localizer "Set playback volume during dim mode (0–100%)." }}</p>
+                        </div>
+                    </div>
+                    <div class="settings-field-row">
+                        <div class="settings-field-label">
+                            <label for="dim_mode_mute">{{ t .Localizer "Mute in Dim Mode" }}</label>
+                        </div>
+                        <div class="settings-field-control">
+                            <input type="checkbox"
+                                   name="dim_mode_mute"
+                                   id="dim_mode_mute"
+                                   {{ if .Device.DimModeMute }}
+                                   checked
+                                   {{ end }}>
+                            <p class="settings-help">{{ t .Localizer "Disable all sound notifications during dim mode." }}</p>
+                        </div>
+                    </div>
+                    {{ end }}
                 </div>
             </div>
         </section>
@@ -581,45 +777,7 @@
                 <h2>{{ t .Localizer "Maintenance" }}</h2>
             </div>
             {{ if .Device.OTACapable }}
-            <div class="settings-card-subsection">
-                <h3>{{ t .Localizer "Firmware Update" }}</h3>
-                <div class="settings-field-list">
-                    <div class="settings-field-row">
-                        <div class="settings-field-label">{{ t .Localizer "Device Version" }}</div>
-                        <div class="settings-field-control">
-                        {{ if .Device.Info.FirmwareVersion }}{{ .Device.Info.FirmwareVersion }}{{ else }}{{ t .Localizer "Unknown" }}{{ end }}
-                        </div>
-                    </div>
-                    {{ if .AvailableFirmwareVersions }}
-                    <div class="settings-field-row">
-                        <div class="settings-field-label">
-                            <label for="firmware_version_select">{{ t .Localizer "Select Version" }}</label>
-                        </div>
-                        <div class="settings-field-control">
-                            <select id="firmware_version_select" class="settings-input">
-                                {{ range .AvailableFirmwareVersions }}
-                                <option value="{{ . }}" {{ if eq . $.FirmwareVersion }}selected{{ end }}>{{ . }}</option>
-                                {{ end }}
-                            </select>
-                        </div>
-                    </div>
-                    {{ end }}
-                </div>
-                <div class="settings-actions">
-                    {{ if .AvailableFirmwareVersions }}
-                    <button type="button"
-                            class="w3-button w3-blue"
-                            onclick="triggerOTAWithVersion('{{ .Device.ID }}', '{{ t .Localizer "This will trigger an Over-The-Air update. The device will reboot. Continue?" }}')">
-                        <i class="fa-solid fa-cloud-arrow-down"></i> {{ t .Localizer "Install Selected Firmware" }}
-                    </button>
-                    {{ end }}
-                    <button type="button"
-                            class="w3-button w3-orange"
-                            onclick="document.getElementById('custom_firmware_file').click();">
-                        <i class="fa-solid fa-file-arrow-up"></i> {{ t .Localizer "Install Custom Firmware" }}
-                    </button>
-                </div>
-            </div>
+            {{ template "device_firmware_ota" . }}
             {{ end }}
             {{ if .Device.SupportsFirmwareFeatures }}
             <div class="settings-card-subsection">
@@ -703,6 +861,22 @@
                                    onchange="updateFirmwareSettings({swap_colors: this.checked})">
                         </div>
                     </div>
+                    {{ if or .Device.HasSpeaker (ne .Device.Info.StartupSound nil) }}
+                    <div class="settings-field-row">
+                        <div class="settings-field-label">
+                            <label for="startup_sound">{{ t .Localizer "Startup Sound" }}</label>
+                        </div>
+                        <div class="settings-field-control">
+                            <input type="checkbox"
+                                   id="startup_sound"
+                                   {{ if derefOr .Device.Info.StartupSound true }}
+                                   checked
+                                   {{ end }}
+                                   onchange="updateFirmwareSettings({startup_sound: this.checked})">
+                            <p class="settings-help">{{ t .Localizer "Plays a short jingle on boot when the device starts up." }}</p>
+                        </div>
+                    </div>
+                    {{ end }}
                     {{ if .Device.SupportsColorOrder }}
                     {{ $colorOrder := printf "%v" (derefOr .Device.Info.ColorOrder "rgb") }}
                     <div class="settings-field-row">
@@ -936,6 +1110,14 @@
         <input type="hidden" name="notes" value="{{ .Device.Notes }}">
     </div>
 </form>
+{{ if .Device.OTACapable }}
+<form id="{{ .FirmwareOTAFormID }}"
+      action="/devices/{{ .Device.ID }}/ota"
+      method="post"
+      enctype="multipart/form-data"
+      hidden>
+</form>
+{{ end }}
 <form action="/devices/{{ .Device.ID }}/import_config"
       method="post"
       enctype="multipart/form-data"
@@ -945,16 +1127,6 @@
            id="import_config_file"
            onchange="if(confirm('{{ t .Localizer "This will overwrite all current settings and apps. Continue?" }}')) { this.form.submit(); } else { this.value = ''; }"
            accept=".json">
-</form>
-<form action="/devices/{{ .Device.ID }}/ota"
-      method="post"
-      enctype="multipart/form-data"
-      style="display: none">
-    <input type="file"
-           name="firmware_file"
-           id="custom_firmware_file"
-           onchange="if(confirm('{{ t .Localizer "Install custom firmware? The device will reboot." }}')) { this.form.submit(); } else { this.value = ''; }"
-           accept=".bin">
 </form>
 <script>
     const baseImgURL = '{{ .DefaultImgURL }}';
@@ -1115,5 +1287,250 @@
 
         document.getElementById('device-form').submit();
     }
+
+    let volumeDebounceTimer = null;
+    function sendVolumeToDevice(volume) {
+        if (volumeDebounceTimer) {
+            clearTimeout(volumeDebounceTimer);
+        }
+        volumeDebounceTimer = setTimeout(() => {
+            const formData = new URLSearchParams();
+            formData.append('volume', volume);
+
+            fetch('/devices/{{ .Device.ID }}/update_volume', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: formData.toString()
+            }).then(response => {
+                if (!response.ok) {
+                    console.error('Failed to update volume');
+                } else {
+                    console.log('Volume updated successfully to', volume);
+                }
+            }).catch(error => {
+                console.error('Unexpected error updating volume:', error);
+            });
+        }, 300);
+    }
+
+    async function triggerDeviceTestSound(deviceId) {
+        const sel = document.getElementById('test_sound_select');
+        const sound = sel ? sel.value : 'default:chime';
+        const volInput = document.getElementById('volume');
+        const vol = volInput ? volInput.value : '';
+        const statusSpan = document.getElementById('test-sound-status');
+        if (statusSpan) {
+            statusSpan.innerText = "{{ t .Localizer "Playing..." }}";
+            statusSpan.style.color = "";
+        }
+        try {
+            const formData = new FormData();
+            formData.append('sound', sound);
+            if (vol !== '') {
+                formData.append('volume', vol);
+            }
+            const resp = await fetch(`/devices/${deviceId}/test_sound`, {
+                method: 'POST',
+                body: formData
+            });
+            if (resp.ok) {
+                if (statusSpan) {
+                    statusSpan.innerText = "✓ {{ t .Localizer "Sent to device" }}";
+                    statusSpan.style.color = "var(--color-success, #28a745)";
+                    setTimeout(() => { if (statusSpan.innerText.includes("Sent")) statusSpan.innerText = ""; }, 3000);
+                }
+            } else {
+                const errText = await resp.text();
+                if (statusSpan) {
+                    statusSpan.innerText = "✗ " + (errText || "Error");
+                    statusSpan.style.color = "var(--color-danger, #dc3545)";
+                }
+            }
+        } catch (err) {
+            if (statusSpan) {
+                statusSpan.innerText = "✗ Network error";
+                statusSpan.style.color = "var(--color-danger, #dc3545)";
+            }
+        }
+    }
+
+    const releaseDataEl = document.getElementById('firmware_releases_data');
+    let releasesMap = {};
+    if (releaseDataEl && releaseDataEl.textContent.trim()) {
+        try {
+            releasesMap = JSON.parse(releaseDataEl.textContent.trim()) || {};
+        } catch (e) {
+            console.error('Failed to parse releases data:', e);
+        }
+    }
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return str
+            .replace(/&/g, '&amp;')
+            .replace(/\x3c/g, '&lt;')
+            .replace(/\x3e/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function formatMarkdownLine(text) {
+        let escaped = escapeHtml(text);
+        escaped = escaped.replace(/`([^`]+)`/g, '<code>$1</code>');
+        escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        escaped = escaped.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+        escaped = escaped.replace(/@([a-zA-Z0-9_-]+)/g, '<a href="https://github.com/$1" target="_blank" rel="noopener noreferrer">@$1</a>');
+        escaped = escaped.replace(/https?:\/\/[^\s<]+/g, function(url) {
+            return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
+        });
+        return escaped;
+    }
+
+    function parseReleaseNotes(body, tag, fallbackUrl) {
+        const whatsChanged = [];
+        const newContributors = [];
+        let changelogUrl = '';
+
+        if (body) {
+            const changelogMatch = body.match(/Full Changelog\*?\*?:\s*(https?:\/\/[^\s\)]+)/i);
+            if (changelogMatch) {
+                changelogUrl = changelogMatch[1];
+            }
+
+            const lines = body.split('\n');
+            let currentSection = '';
+            for (let rawLine of lines) {
+                const line = rawLine.trim();
+                if (/^#{1,3}\s*what/i.test(line)) {
+                    currentSection = 'whatsChanged';
+                    continue;
+                } else if (/^#{1,3}\s*new contributors/i.test(line)) {
+                    currentSection = 'newContributors';
+                    continue;
+                } else if (/^#{1,3}\s*/.test(line) || /^\*\*full changelog/i.test(line)) {
+                    currentSection = '';
+                    continue;
+                }
+
+                if (line.startsWith('* ') || line.startsWith('- ')) {
+                    const item = line.substring(2).trim();
+                    if (currentSection === 'newContributors') {
+                        newContributors.push(item);
+                    } else {
+                        whatsChanged.push(item);
+                    }
+                } else if (currentSection === 'whatsChanged' && line.length > 0) {
+                    whatsChanged.push(line);
+                }
+            }
+
+            if (whatsChanged.length === 0 && newContributors.length === 0) {
+                for (let rawLine of lines) {
+                    const line = rawLine.trim();
+                    if (line && !line.startsWith('#') && !/^\*\*full changelog/i.test(line)) {
+                        whatsChanged.push(line.replace(/^[\*\-]\s*/, ''));
+                    }
+                }
+            }
+        }
+
+        if (!changelogUrl) {
+            const defaultRepo = {{ if .Device.Type.IsRaspberryPi }}"tronbyt/tronberry"{{ else }}"tronbyt/firmware-esp32"{{ end }};
+            changelogUrl = fallbackUrl || `https://github.com/${defaultRepo}/releases/tag/${encodeURIComponent(tag)}`;
+        }
+
+        return { whatsChanged, newContributors, changelogUrl };
+    }
+
+    function renderReleaseContent(container, row, release, version) {
+        if (!release || (!release.body && !release.html_url)) {
+            row.style.display = 'none';
+            return;
+        }
+
+        const { whatsChanged, newContributors, changelogUrl } = parseReleaseNotes(
+            release.body || '',
+            version,
+            release.html_url
+        );
+
+        let html = '';
+
+        if (whatsChanged.length > 0) {
+            html += '<h4>{{ t .Localizer "What's Changed" }}</h4><ul>';
+            for (const item of whatsChanged) {
+                html += `<li>${formatMarkdownLine(item)}</li>`;
+            }
+            html += '</ul>';
+        }
+
+        if (newContributors.length > 0) {
+            html += '<h4>{{ t .Localizer "New Contributors" }}</h4><ul>';
+            for (const item of newContributors) {
+                html += `<li>${formatMarkdownLine(item)}</li>`;
+            }
+            html += '</ul>';
+        }
+
+        if (whatsChanged.length === 0 && newContributors.length === 0) {
+            html += '<p class="firmware-no-changes">{{ t .Localizer "No Changes Provided" }}</p>';
+        }
+
+        if (changelogUrl) {
+            html += `<div class="changelog-link-container">
+                <a href="${escapeHtml(changelogUrl)}" target="_blank" rel="noopener noreferrer">
+                    <i class="fa-solid fa-code-compare" aria-hidden="true"></i> {{ t .Localizer "Full Changelog" }}
+                </a>
+            </div>`;
+        }
+
+        if (html.trim() !== '') {
+            container.innerHTML = html;
+            row.style.display = '';
+        } else {
+            row.style.display = 'none';
+        }
+    }
+
+    async function renderFirmwareReleaseNotes(version, prefix) {
+        if (prefix === undefined) {
+            prefix = '';
+        }
+        const row = document.getElementById(prefix + 'firmware_release_notes_row');
+        const container = document.getElementById(prefix + 'firmware_release_notes');
+        if (!row || !container || !version) return;
+
+        if (releasesMap[version]) {
+            renderReleaseContent(container, row, releasesMap[version], version);
+            return;
+        }
+
+        const defaultRepo = {{ if .Device.Type.IsRaspberryPi }}"tronbyt/tronberry"{{ else }}"tronbyt/firmware-esp32"{{ end }};
+        const defaultFallbackUrl = `https://github.com/${defaultRepo}/releases/tag/${encodeURIComponent(version)}`;
+
+        try {
+            const resp = await fetch(`/devices/{{ .Device.ID }}/firmware/release_notes?version=${encodeURIComponent(version)}`);
+            if (resp.ok) {
+                const data = await resp.json();
+                releasesMap[version] = data;
+                renderReleaseContent(container, row, data, version);
+            } else {
+                renderReleaseContent(container, row, { html_url: defaultFallbackUrl }, version);
+            }
+        } catch (e) {
+            console.error('Failed to fetch release notes:', e);
+            renderReleaseContent(container, row, { html_url: defaultFallbackUrl }, version);
+        }
+    }
+
+    (function() {
+        const verSelect = document.getElementById('firmware_version_select');
+        if (verSelect && verSelect.value) {
+            renderFirmwareReleaseNotes(verSelect.value);
+        }
+    })();
 </script>
+<script id="firmware_releases_data" type="application/json">{{ json .FirmwareReleases }}</script>
 {{ end }}

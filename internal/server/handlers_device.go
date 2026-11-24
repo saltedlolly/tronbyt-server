@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,6 +30,29 @@ func slugifyDeviceName(name string) string {
 	s = nonAlphanumRe.ReplaceAllString(s, "-")
 	s = leadTrailHyphenRe.ReplaceAllString(s, "")
 	return s
+}
+
+// uniqueDeviceIDFromName builds a device ID from the device name. Device IDs
+// are global, so if the slug is taken (possibly by another user's device) a
+// numeric suffix is added. A name with no letters or digits gets a random ID.
+func (s *Server) uniqueDeviceIDFromName(ctx context.Context, name string) (string, error) {
+	base := slugifyDeviceName(name)
+	if base == "" {
+		return generateSecureToken(8)
+	}
+
+	candidate := base
+	for i := 2; i <= 100; i++ {
+		count, err := gorm.G[data.Device](s.DB).Where("id = ?", candidate).Count(ctx, "*")
+		if err != nil {
+			return "", err
+		}
+		if count == 0 {
+			return candidate, nil
+		}
+		candidate = fmt.Sprintf("%s-%d", base, i)
+	}
+	return generateSecureToken(8)
 }
 
 func (s *Server) handleCreateDeviceGet(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +80,7 @@ func (s *Server) handleCreateDeviceGet(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleCreateDevicePost creates a new device registered to the authenticated user.
 func (s *Server) handleCreateDevicePost(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r)
 
@@ -148,7 +174,13 @@ func (s *Server) handleCreateDevicePost(w http.ResponseWriter, r *http.Request) 
 	} else {
 		switch formData.DeviceIDMode {
 		case "from_name":
-			deviceID = slugifyDeviceName(formData.Name)
+			var err error
+			deviceID, err = s.uniqueDeviceIDFromName(r.Context(), formData.Name)
+			if err != nil {
+				slog.Error("Failed to generate device ID", "error", err)
+				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+				return
+			}
 		case "hex16":
 			var err error
 			deviceID, err = generateSecureToken(16)
@@ -232,6 +264,7 @@ func (s *Server) handleCreateDevicePost(w http.ResponseWriter, r *http.Request) 
 		CustomBrightnessScale: "",
 		NightBrightness:       0,
 		DefaultInterval:       15,
+		Volume:                100,
 		Location:              location,
 		LastAppIndex:          0,
 		InterstitialEnabled:   false,
@@ -270,8 +303,12 @@ func (s *Server) handleCreateDevicePost(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Redirect to dashboard
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	// Redirect to firmware setup for flash-capable devices, otherwise the dashboard.
+	redirectURL := "/"
+	if newDevice.Type.SupportsFirmware() {
+		redirectURL = fmt.Sprintf("/devices/%s/firmware", newDevice.ID)
+	}
+	http.Redirect(w, r, redirectURL, http.StatusSeeOther)
 }
 
 func (s *Server) handleDeviceTV(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +323,7 @@ func (s *Server) handleDeviceTV(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleUpdateDeviceGet renders the device settings and configuration page.
 func (s *Server) handleUpdateDeviceGet(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r)
 	device := GetDevice(r)
@@ -319,7 +357,7 @@ func (s *Server) handleUpdateDeviceGet(w http.ResponseWriter, r *http.Request) {
 	localizer := s.getLocalizer(r)
 
 	// Check if specific firmware exists for this device
-	availableVersions := s.GetAvailableFirmwareVersions()
+	availableVersions := s.GetAvailableFirmwareVersionsForDevice(device)
 	firmwareAvailable := len(availableVersions) > 0
 	firmwareVersion := "Unknown"
 	if firmwareAvailable {
@@ -348,9 +386,13 @@ func (s *Server) handleUpdateDeviceGet(w http.ResponseWriter, r *http.Request) {
 		firmwareImgURL = appendKeyToURLString(firmwareImgURL, device.APIKey)
 	}
 
+	sunToday, sunTodayOK := device.TodaySunEvents()
+
 	s.renderTemplate(w, r, "update", TemplateData{
 		User:                      user,
 		Device:                    device,
+		SunToday:                  sunToday,
+		SunTodayOK:                sunTodayOK,
 		DeviceTypeChoices:         s.getDeviceTypeChoices(localizer),
 		ColorFilterOptions:        s.getColorFilterChoices(),
 		AvailableLocales:          locales,
@@ -364,11 +406,21 @@ func (s *Server) handleUpdateDeviceGet(w http.ResponseWriter, r *http.Request) {
 		FirmwareAvailable:         firmwareAvailable,
 		FirmwareVersion:           firmwareVersion,
 		AvailableFirmwareVersions: availableVersions,
+		FirmwareReleases:          s.GetAllAvailableFirmwareReleaseNotesForDevice(device),
 		Localizer:                 localizer,
 		URLWarning:                urlWarning,
+		FirmwareVersionSelectID:   "firmware_version_select",
+		CustomFirmwareFileInputID: "custom_firmware_file",
+		FirmwareOTAFormID:         "device_firmware_ota_form",
+		ShowOTAReleaseNotes:       true,
+		FirmwareOTAFullSection:    false,
+		FirmwareInstalledVersion:  installedFirmwareVersion(device),
+		FirmwareUpToDate:          s.FirmwareUpToDateForDevice(device),
+		FirmwareUpdateVersion:     s.FirmwareUpdateForDevice(device),
 	})
 }
 
+// handleUpdateDevicePost saves updated device settings including brightness, volume, and intervals.
 func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) {
 	device := GetDevice(r)
 
@@ -394,8 +446,38 @@ func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) 
 	}
 	device.Notes = r.FormValue("notes")
 
+	if device.SupportsAudio() {
+		audioCap := r.FormValue("audio_capability")
+		switch audioCap {
+		case "none":
+			c := data.AudioCapNone
+			device.AudioCapability = &c
+		case "piezo":
+			c := data.AudioCapPiezo
+			device.AudioCapability = &c
+		case "full":
+			c := data.AudioCapFull
+			device.AudioCapability = &c
+		default: // "auto" or empty
+			device.AudioCapability = nil
+		}
+	} else {
+		device.AudioCapability = nil
+	}
+
 	if i, err := strconv.Atoi(r.FormValue("default_interval")); err == nil {
 		device.DefaultInterval = i
+	}
+
+	if volStr := r.FormValue("volume"); volStr != "" {
+		if vol, err := strconv.Atoi(volStr); err == nil {
+			if vol < 0 {
+				vol = 0
+			} else if vol > 100 {
+				vol = 100
+			}
+			device.Volume = vol
+		}
 	}
 
 	// 2. Color Filter
@@ -452,6 +534,14 @@ func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) 
 	nightStartWas := device.NightStart
 	nightEndWas := device.NightEnd
 	device.NightModeEnabled = r.FormValue("night_mode_enabled") == "on"
+	device.NightModeMute = r.FormValue("night_mode_mute") == "on"
+	if nmVolStr := r.FormValue("night_mode_volume"); nmVolStr != "" {
+		if nmVol, err := strconv.Atoi(nmVolStr); err == nil && nmVol >= 0 && nmVol <= 100 {
+			device.NightModeVolume = &nmVol
+		}
+	} else {
+		device.NightModeVolume = nil
+	}
 
 	nightStart := r.FormValue("night_start")
 	if nightStart != "" {
@@ -472,6 +562,14 @@ func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) 
 		}
 		device.NightEnd = parsed
 	}
+
+	nightScheduleWas := device.NightSchedule
+	nightSchedule, err := modeScheduleFromForm(r, "night", "night_start", "night_end", true)
+	if err != nil {
+		s.flashAndRedirect(w, r, fmt.Sprintf("Invalid night schedule: %v", err), fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
+		return
+	}
+	device.NightSchedule = nightSchedule
 
 	if nbUI, err := strconv.Atoi(r.FormValue("night_brightness")); err == nil {
 		device.NightBrightness = data.BrightnessFromUIScale(nbUI, customScale)
@@ -502,7 +600,8 @@ func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) 
 		device.NightColorFilter = nil
 	}
 
-	if !device.NightModeEnabled || nightModeWasEnabled != device.NightModeEnabled || nightStartWas != device.NightStart || nightEndWas != device.NightEnd {
+	if !device.NightModeEnabled || nightModeWasEnabled != device.NightModeEnabled || nightStartWas != device.NightStart || nightEndWas != device.NightEnd ||
+		!reflect.DeepEqual(nightScheduleWas, device.NightSchedule) {
 		clearNightModeOverride(device)
 	}
 
@@ -513,6 +612,14 @@ func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) 
 		dimTimeWas = *device.DimTime
 	}
 	device.DimModeEnabled = r.FormValue("dim_mode_enabled") == "on"
+	device.DimModeMute = r.FormValue("dim_mode_mute") == "on"
+	if dmVolStr := r.FormValue("dim_mode_volume"); dmVolStr != "" {
+		if dmVol, err := strconv.Atoi(dmVolStr); err == nil && dmVol >= 0 && dmVol <= 100 {
+			device.DimModeVolume = &dmVol
+		}
+	} else {
+		device.DimModeVolume = nil
+	}
 
 	dimTime := r.FormValue("dim_time")
 	if dimTime != "" {
@@ -525,6 +632,14 @@ func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) 
 	} else {
 		device.DimTime = nil
 	}
+
+	dimScheduleWas := device.DimSchedule
+	dimSchedule, err := modeScheduleFromForm(r, "dim", "dim_time", "dim_end_time", false)
+	if err != nil {
+		s.flashAndRedirect(w, r, fmt.Sprintf("Invalid dim schedule: %v", err), fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
+		return
+	}
+	device.DimSchedule = dimSchedule
 
 	if dimUI, err := strconv.Atoi(r.FormValue("dim_brightness")); err == nil {
 		val := data.BrightnessFromUIScale(dimUI, customScale)
@@ -543,7 +658,8 @@ func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) 
 	if device.DimTime != nil {
 		currentDimTime = *device.DimTime
 	}
-	if !device.DimModeEnabled || dimModeWasEnabled != device.DimModeEnabled || dimTimeWas != currentDimTime {
+	if !device.DimModeEnabled || dimModeWasEnabled != device.DimModeEnabled || dimTimeWas != currentDimTime ||
+		!reflect.DeepEqual(dimScheduleWas, device.DimSchedule) {
 		clearDimModeOverride(device)
 	}
 
@@ -592,6 +708,16 @@ func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) 
 		device.Locale = nil
 	}
 
+	// Night and dim schedules are checked once the location is known.
+	if err := device.ValidateSchedules(); err != nil {
+		s.flashAndRedirect(w, r, fmt.Sprintf("Invalid schedule: %v", err), fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
+		return
+	}
+	if (device.NightSchedule.UsesSun() || device.DimSchedule.UsesSun()) && !device.HasCoordinates() {
+		s.flashAndRedirect(w, r, "Set this device's location to use sunrise and sunset.", fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
+		return
+	}
+
 	// 8. API Key
 	device.APIKey = r.FormValue("api_key")
 
@@ -627,6 +753,7 @@ func (s *Server) handleUpdateDevicePost(w http.ResponseWriter, r *http.Request) 
 	user := GetUser(r)
 	s.invalidateDeviceAppRendersIfModeChanged(r.Context(), device, modeSnapshotBefore)
 	s.notifyDashboard(user.Username, WSEvent{Type: "apps_changed", DeviceID: device.ID})
+	s.Broadcaster.Notify(device.ID, nil)
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -648,6 +775,9 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	// Cascading delete in transaction
 	err = s.DB.Transaction(func(tx *gorm.DB) error {
 		// 1. Delete Apps
+		if err := deleteOAuthTokensForDevices(r.Context(), tx, []string{device.ID}); err != nil {
+			return err
+		}
 		if _, err := gorm.G[data.App](tx).Where("device_id = ?", device.ID).Delete(r.Context()); err != nil {
 			return err
 		}
@@ -726,6 +856,16 @@ func (s *Server) handleImportDeviceConfig(w http.ResponseWriter, r *http.Request
 		s.flashAndRedirect(w, r, "Invalid JSON file", fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
 		return
 	}
+	if err := importedDevice.ValidateSchedules(); err != nil {
+		slog.Error("Imported device has an invalid night or dim schedule", "error", err)
+		s.flashAndRedirect(w, r, "Invalid night or dim mode schedule in file", fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
+		return
+	}
+	if err := validateImportedApps(importedDevice.Apps); err != nil {
+		slog.Error("Imported device has an invalid app", "error", err)
+		s.flashAndRedirect(w, r, "Invalid app installation ID in file", fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
+		return
+	}
 
 	// Clean up WebP files for this device to prevent orphans
 	deviceWebpDir, err := s.ensureDeviceImageDir(device.ID)
@@ -753,6 +893,9 @@ func (s *Server) handleImportDeviceConfig(w http.ResponseWriter, r *http.Request
 	// Begin a transaction to ensure atomicity
 	err = s.DB.Transaction(func(tx *gorm.DB) error {
 		// 1. Delete existing apps for this device
+		if err := deleteOAuthTokensForDevices(r.Context(), tx, []string{device.ID}); err != nil {
+			return err
+		}
 		if err := tx.Where("device_id = ?", device.ID).Delete(&data.App{}).Error; err != nil {
 			return fmt.Errorf("failed to delete existing apps: %w", err)
 		}
@@ -772,6 +915,8 @@ func (s *Server) handleImportDeviceConfig(w http.ResponseWriter, r *http.Request
 		device.NightBrightness = importedDevice.NightBrightness
 		device.DimTime = importedDevice.DimTime
 		device.DimBrightness = importedDevice.DimBrightness
+		device.NightSchedule = importedDevice.NightSchedule
+		device.DimSchedule = importedDevice.DimSchedule
 		device.DefaultInterval = importedDevice.DefaultInterval
 		device.Timezone = importedDevice.Timezone
 		device.Locale = importedDevice.Locale
@@ -814,6 +959,7 @@ func (s *Server) handleImportDeviceConfig(w http.ResponseWriter, r *http.Request
 	s.flashAndRedirect(w, r, "Device configuration imported successfully", fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
 }
 
+// handleUpdateBrightness updates the interactive brightness setting for a device.
 func (s *Server) handleUpdateBrightness(w http.ResponseWriter, r *http.Request) {
 	device := GetDevice(r)
 
@@ -868,6 +1014,41 @@ func (s *Server) handleUpdateBrightness(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusOK)
 }
 
+// handleUpdateVolume handles volume adjustments from the device card and management UI.
+func (s *Server) handleUpdateVolume(w http.ResponseWriter, r *http.Request) {
+	device := GetDevice(r)
+
+	volStr := r.FormValue("volume")
+	vol, err := strconv.Atoi(volStr)
+	if err != nil || vol < 0 || vol > 100 {
+		slog.Warn("Invalid volume value", "device", device.ID, "value", volStr)
+		http.Error(w, "Volume must be between 0 and 100", http.StatusBadRequest)
+		return
+	}
+
+	device.Volume = vol
+
+	if _, err := gorm.G[data.Device](s.DB).Where("id = ?", device.ID).Update(r.Context(), "volume", vol); err != nil {
+		slog.Error("Failed to update device volume", "device", device.ID, "error", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+
+	// Notify Device (Websocket)
+	s.Broadcaster.Notify(device.ID, nil)
+
+	// Notify Dashboard
+	user := GetUser(r)
+	s.notifyDashboard(user.Username, WSEvent{
+		Type:     "device_updated",
+		DeviceID: device.ID,
+		Payload:  map[string]any{"volume": vol},
+	})
+
+	w.WriteHeader(http.StatusOK)
+}
+
+// handleUpdateInterval updates the app rotation display interval for a device.
 func (s *Server) handleUpdateInterval(w http.ResponseWriter, r *http.Request) {
 	device := GetDevice(r)
 
@@ -896,6 +1077,84 @@ func (s *Server) handleUpdateInterval(w http.ResponseWriter, r *http.Request) {
 	})
 
 	w.WriteHeader(http.StatusOK)
+}
+
+// handleSetMute toggles mute state for a device.
+func (s *Server) handleSetMute(w http.ResponseWriter, r *http.Request) {
+	device := GetDevice(r)
+
+	muted, err := strconv.ParseBool(r.FormValue("muted"))
+	if err != nil {
+		http.Error(w, "Invalid muted state", http.StatusBadRequest)
+		return
+	}
+
+	device.Muted = muted
+
+	if err := s.DB.Model(&data.Device{ID: device.ID}).Update("muted", muted).Error; err != nil {
+		slog.Error("Failed to update device mute state", "device", device.ID, "error", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+
+	// Notify Device (Websocket)
+	s.Broadcaster.Notify(device.ID, nil)
+
+	user := GetUser(r)
+	s.notifyDashboard(user.Username, WSEvent{
+		Type:     "device_updated",
+		DeviceID: device.ID,
+		Payload: map[string]any{
+			"muted":   muted,
+			"isMuted": device.IsMuted(),
+		},
+	})
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"muted":   muted,
+		"isMuted": device.IsMuted(),
+	})
+}
+
+// handleTestSoundDevice triggers an immediate test sound playback on the device.
+func (s *Server) handleTestSoundDevice(w http.ResponseWriter, r *http.Request) {
+	device := GetDevice(r)
+
+	if device.IsMuted() {
+		http.Error(w, "Device is currently muted. Unmute device to test sound.", http.StatusBadRequest)
+		return
+	}
+
+	soundID := r.FormValue("sound")
+	if soundID == "" {
+		soundID = "default:chime"
+	}
+
+	if volStr := r.FormValue("volume"); volStr != "" {
+		if vol, err := strconv.Atoi(volStr); err == nil && vol >= 0 && vol <= 100 {
+			device.Volume = vol
+		}
+	}
+
+	baseURL := s.GetDeviceBaseURL(device)
+	if s.ResolveSoundPayload(device, baseURL, soundID) == "" {
+		http.Error(w, "Sound not found or not playable on this device", http.StatusBadRequest)
+		return
+	}
+	if err := s.TriggerDeviceSound(r.Context(), device, soundID, baseURL); err != nil {
+		slog.Error("Failed to trigger test sound on device", "device", device.ID, "sound", soundID, "error", err)
+		http.Error(w, "Failed to trigger sound on device", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"device":  device.ID,
+		"sound":   soundID,
+		"message": "Sound played",
+	})
 }
 
 func (s *Server) handleSetNightModeOverride(w http.ResponseWriter, r *http.Request) {
@@ -970,6 +1229,7 @@ func (s *Server) setModeOverride(w http.ResponseWriter, r *http.Request, mode st
 
 	user := GetUser(r)
 	s.invalidateDeviceAppRendersIfModeChanged(r.Context(), device, modeSnapshotBefore)
+	s.Broadcaster.Notify(device.ID, nil)
 	s.notifyDashboard(user.Username, WSEvent{
 		Type:     "device_updated",
 		DeviceID: device.ID,
@@ -1013,6 +1273,11 @@ func (s *Server) handleImportNewDeviceConfig(w http.ResponseWriter, r *http.Requ
 	if err := json.NewDecoder(file).Decode(&importedDevice); err != nil {
 		slog.Error("Failed to decode imported device JSON", "error", err)
 		s.flashAndRedirect(w, r, "Invalid JSON file", "/devices/create", http.StatusSeeOther)
+		return
+	}
+	if err := importedDevice.ValidateSchedules(); err != nil {
+		slog.Error("Imported device has an invalid night or dim schedule", "error", err)
+		s.flashAndRedirect(w, r, "Invalid night or dim mode schedule in file", "/devices/create", http.StatusSeeOther)
 		return
 	}
 
@@ -1154,15 +1419,25 @@ func normalizeColorOrder(v string) (string, bool) {
 	return "", false
 }
 
+// handleUpdateFirmwareSettings updates device firmware configuration settings.
 func (s *Server) handleUpdateFirmwareSettings(w http.ResponseWriter, r *http.Request) {
 	device := GetDevice(r)
 	payload := make(map[string]any)
 
 	// Boolean fields
-	boolFields := []string{"skip_display_version", "skip_boot_animation", "prefer_ipv6", "ap_mode", "swap_colors", "disable_touch", "touch_beep"}
+	boolFields := []string{"skip_display_version", "skip_boot_animation", "prefer_ipv6", "ap_mode", "swap_colors", "disable_touch", "touch_beep", "startup_sound"}
 	for _, field := range boolFields {
 		if val := r.FormValue(field); val != "" {
 			payload[field] = val == "true"
+		}
+	}
+	if val := r.FormValue("startup_sound"); val != "" {
+		b := val == "true"
+		device.Info.StartupSound = &b
+		if err := s.DB.Model(&data.Device{ID: device.ID}).Update("info", device.Info).Error; err != nil {
+			slog.Error("Failed to update device info in DB", "error", err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
 		}
 	}
 

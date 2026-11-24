@@ -4,16 +4,21 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
 
 	"tronbyt-server/internal/apps"
+	"tronbyt-server/internal/chunker"
 	"tronbyt-server/internal/data"
 
 	securejoin "github.com/cyphar/filepath-securejoin"
@@ -25,18 +30,29 @@ import (
 // DeviceUpdate represents the updatable fields for a device via API.
 type DeviceUpdate struct {
 	Brightness          *int    `json:"brightness"`
+	Volume              *int    `json:"volume"`
 	IntervalSec         *int    `json:"intervalSec"`
+	Muted               *bool   `json:"muted"`
 	NightModeEnabled    *bool   `json:"nightModeEnabled"`
 	NightModeActive     *bool   `json:"nightModeActive"`
 	NightModeApp        *string `json:"nightModeApp"`
 	NightModeBrightness *int    `json:"nightModeBrightness"`
+	NightModeMute       *bool   `json:"nightModeMute"`
+	NightModeVolume     *int    `json:"nightModeVolume"`
 	NightModeStartTime  *string `json:"nightModeStartTime"`
 	NightModeEndTime    *string `json:"nightModeEndTime"`
 	DimModeActive       *bool   `json:"dimModeActive"`
 	DimModeStartTime    *string `json:"dimModeStartTime"`
 	DimModeBrightness   *int    `json:"dimModeBrightness"`
+	DimModeMute         *bool   `json:"dimModeMute"`
+	DimModeVolume       *int    `json:"dimModeVolume"`
 	PinnedApp           *string `json:"pinnedApp"`
 	AutoDim             *bool   `json:"autoDim"` // Legacy
+
+	// NightModeSchedule and DimModeSchedule replace a mode's sun-aware and
+	// weekend boundaries; unset boundaries use the start and end times.
+	NightModeSchedule *ModeSchedulePayload `json:"nightModeSchedule"`
+	DimModeSchedule   *ModeSchedulePayload `json:"dimModeSchedule"`
 }
 
 // DevicePayload represents the full device data returned via API.
@@ -47,6 +63,9 @@ type DevicePayload struct {
 	Notes        string          `json:"notes"`
 	IntervalSec  int             `json:"intervalSec"`
 	Brightness   int             `json:"brightness"`
+	Volume       int             `json:"volume"`
+	Muted        bool            `json:"muted"`
+	IsMuted      bool            `json:"isMuted"`
 	NightMode    NightMode       `json:"nightMode"`
 	DimMode      DimMode         `json:"dimMode"`
 	PinnedApp    *string         `json:"pinnedApp"`
@@ -64,7 +83,12 @@ type NightMode struct {
 	StartTime     string  `json:"startTime"`
 	EndTime       string  `json:"endTime"`
 	Brightness    int     `json:"brightness"`
+	Mute          bool    `json:"mute"`
+	Volume        *int    `json:"volume,omitempty"`
 	OverrideUntil *string `json:"overrideUntil,omitempty"`
+
+	Schedule     ModeSchedulePayload `json:"schedule"`
+	NextChangeAt *string             `json:"nextChangeAt,omitempty"`
 }
 
 // DimMode represents dim mode settings in the API payload.
@@ -73,7 +97,60 @@ type DimMode struct {
 	Active        bool    `json:"active"`
 	StartTime     *string `json:"startTime"`
 	Brightness    *int    `json:"brightness"`
+	Mute          bool    `json:"mute"`
+	Volume        *int    `json:"volume,omitempty"`
 	OverrideUntil *string `json:"overrideUntil,omitempty"`
+
+	Schedule     ModeSchedulePayload `json:"schedule"`
+	NextChangeAt *string             `json:"nextChangeAt,omitempty"`
+}
+
+// ScheduleTriggerPayload is one night or dim mode boundary: a fixed time,
+// sunrise or sunset with an offset in minutes and optional clamps, or (for a
+// dim end) night_end.
+type ScheduleTriggerPayload struct {
+	Kind      data.TriggerKind `json:"kind"`
+	Time      string           `json:"time,omitempty"`
+	Offset    int              `json:"offset,omitempty"`
+	NotBefore string           `json:"notBefore,omitempty"`
+	NotAfter  string           `json:"notAfter,omitempty"`
+}
+
+// ModeSchedulePayload holds a mode's sun-aware and weekend boundaries.
+type ModeSchedulePayload struct {
+	Start      *ScheduleTriggerPayload `json:"start,omitempty"`
+	End        *ScheduleTriggerPayload `json:"end,omitempty"`
+	WeekendEnd *ScheduleTriggerPayload `json:"weekendEnd,omitempty"`
+}
+
+func triggerPayload(t *data.ScheduleTrigger) *ScheduleTriggerPayload {
+	if t == nil {
+		return nil
+	}
+	return &ScheduleTriggerPayload{Kind: t.Kind, Time: t.Time, Offset: t.Offset, NotBefore: t.NotBefore, NotAfter: t.NotAfter}
+}
+
+func (p *ScheduleTriggerPayload) toData() *data.ScheduleTrigger {
+	if p == nil {
+		return nil
+	}
+	return &data.ScheduleTrigger{Kind: p.Kind, Time: p.Time, Offset: p.Offset, NotBefore: p.NotBefore, NotAfter: p.NotAfter}
+}
+
+func schedulePayload(s data.ModeSchedule) ModeSchedulePayload {
+	return ModeSchedulePayload{Start: triggerPayload(s.Start), End: triggerPayload(s.End), WeekendEnd: triggerPayload(s.WeekendEnd)}
+}
+
+func (p ModeSchedulePayload) toData() data.ModeSchedule {
+	return data.ModeSchedule{Start: p.Start.toData(), End: p.End.toData(), WeekendEnd: p.WeekendEnd.toData()}
+}
+
+func formatNextChange(next *time.Time) *string {
+	if next == nil {
+		return nil
+	}
+	formatted := next.Format(time.RFC3339)
+	return &formatted
 }
 
 // Interstitial represents interstitial app settings in the API payload.
@@ -99,6 +176,7 @@ type DeviceInfo struct {
 	ColorOrder         *string `json:"colorOrder,omitempty"`
 	DisableTouch       *bool   `json:"disableTouch,omitempty"`
 	TouchBeep          *bool   `json:"touchBeep,omitempty"`
+	StartupSound       *bool   `json:"startupSound,omitempty"`
 	ImageURL           *string `json:"imageUrl,omitempty"`
 	Hostname           *string `json:"hostname,omitempty"`
 	SNTPServer         *string `json:"sntpServer,omitempty"`
@@ -124,6 +202,7 @@ func (s *Server) toDevicePayload(d *data.Device) DevicePayload {
 		ColorOrder:         d.Info.ColorOrder,
 		DisableTouch:       d.Info.DisableTouch,
 		TouchBeep:          d.Info.TouchBeep,
+		StartupSound:       d.Info.StartupSound,
 		ImageURL:           d.Info.ImageURL,
 		Hostname:           d.Info.Hostname,
 		SNTPServer:         d.Info.SNTPServer,
@@ -160,6 +239,9 @@ func (s *Server) toDevicePayload(d *data.Device) DevicePayload {
 		Notes:       d.Notes,
 		IntervalSec: d.DefaultInterval,
 		Brightness:  int(d.Brightness),
+		Volume:      d.GetVolume(),
+		Muted:       d.Muted,
+		IsMuted:     d.IsMuted(),
 		NightMode: NightMode{
 			Enabled:       d.NightModeEnabled,
 			Active:        d.GetNightModeIsActive(),
@@ -167,14 +249,22 @@ func (s *Server) toDevicePayload(d *data.Device) DevicePayload {
 			StartTime:     d.NightStart,
 			EndTime:       d.NightEnd,
 			Brightness:    int(d.NightBrightness),
+			Mute:          d.NightModeMute,
+			Volume:        d.NightModeVolume,
 			OverrideUntil: nightModeOverrideUntil,
+			Schedule:      schedulePayload(d.NightSchedule),
+			NextChangeAt:  formatNextChange(d.GetNightModeNextChangeAt(now)),
 		},
 		DimMode: DimMode{
 			Enabled:       d.DimModeEnabled,
 			Active:        d.GetDimModeIsActive(),
 			StartTime:     d.DimTime,
 			Brightness:    dimBrightnessPtr,
+			Mute:          d.DimModeMute,
+			Volume:        d.DimModeVolume,
 			OverrideUntil: dimModeOverrideUntil,
+			Schedule:      schedulePayload(d.DimSchedule),
+			NextChangeAt:  formatNextChange(d.GetDimModeNextChangeAt(now)),
 		},
 		PinnedApp: d.PinnedApp,
 		Interstitial: Interstitial{
@@ -216,11 +306,14 @@ type AppPayload struct {
 	// app's schema defines, which for many apps includes API keys and OAuth
 	// tokens, and a device API key is a lower bar than a session. It can be
 	// written via PATCH but is never read back.
-	AutoPin           bool              `json:"autoPin"`
-	ColorFilter       *data.ColorFilter `json:"colorFilter"`
-	ShowFullAnimation *bool             `json:"showFullAnimation"`
+	AutoPin                  bool              `json:"autoPin"`
+	ColorFilter              *data.ColorFilter `json:"colorFilter"`
+	ShowFullAnimation        *bool             `json:"showFullAnimation"`
+	NotificationSound        *string           `json:"notificationSound,omitempty"`
+	NotificationSoundTrigger string            `json:"notificationSoundTrigger,omitempty"`
 }
 
+// toAppPayload transforms a device's App model into the public API AppPayload representation.
 func (s *Server) toAppPayload(device *data.Device, app *data.App) AppPayload {
 	pinned := device.PinnedApp != nil && *device.PinnedApp == app.Iname
 	return AppPayload{
@@ -245,9 +338,11 @@ func (s *Server) toAppPayload(device *data.Device, app *data.App) AppPayload {
 		RecurrenceStartDate: app.RecurrenceStartDate,
 		RecurrenceEndDate:   app.RecurrenceEndDate,
 
-		AutoPin:           app.AutoPin,
-		ColorFilter:       app.ColorFilter,
-		ShowFullAnimation: app.ShowFullAnimation,
+		AutoPin:                  app.AutoPin,
+		ColorFilter:              app.ColorFilter,
+		ShowFullAnimation:        app.ShowFullAnimation,
+		NotificationSound:        app.NotificationSound,
+		NotificationSoundTrigger: app.NotificationSoundTrigger,
 	}
 }
 
@@ -264,18 +359,20 @@ type PushAppData struct {
 	InstallationIDAlt string         `json:"installationId"`
 	CoalesceID        string         `json:"coalesceID"`
 	Background        bool           `json:"background"`
+	Sound             string         `json:"sound,omitempty"`
 }
 
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
-	user := GetUser(r)
-
-	// If using an API key associated with a specific device, this endpoint might not make sense
-	// or should return only that device. The legacy behavior (Python) returns all devices for the user.
-	// Since APIAuthMiddleware populates user with all devices preloaded, we can just use that.
-
-	devicePayloads := make([]DevicePayload, 0, len(user.Devices))
-	for i := range user.Devices {
-		devicePayloads = append(devicePayloads, s.toDevicePayload(&user.Devices[i]))
+	var devicePayloads []DevicePayload
+	if device, err := DeviceFromContext(r.Context()); err == nil {
+		// A device API key is scoped to its own device, so don't expose the owner's other devices.
+		devicePayloads = []DevicePayload{s.toDevicePayload(device)}
+	} else {
+		user := GetUser(r)
+		devicePayloads = make([]DevicePayload, 0, len(user.Devices))
+		for i := range user.Devices {
+			devicePayloads = append(devicePayloads, s.toDevicePayload(&user.Devices[i]))
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -285,6 +382,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handlePushApp renders and pushes a Pixlet Starlark app to a device via the API.
 func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r)
 	device := GetDevice(r)
@@ -300,10 +398,14 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 	if installationID == "" {
 		installationID = dataReq.InstallationIDAlt
 	}
+	if installationID != "" && !validInstallationID(installationID) {
+		http.Error(w, "Invalid installation ID", http.StatusBadRequest)
+		return
+	}
 
 	// Look up existing pushed app first (by path), then fall back to iname lookup.
 	var existingApp *data.App
-	var appPath string
+	var appPath, appOwner string
 	if installationID != "" {
 		existingApp = device.GetPushedApp(installationID)
 		if existingApp == nil {
@@ -312,7 +414,7 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 		// Only derive appPath from non-pushed installations; "pushed:<id>" is not a real app path.
 		if existingApp != nil && existingApp.Path != nil && *existingApp.Path != "" &&
 			!strings.HasPrefix(*existingApp.Path, "pushed:") {
-			appPath, _ = securejoin.SecureJoin(s.DataDir, *existingApp.Path)
+			appPath, appOwner = *existingApp.Path, device.Username
 		}
 	}
 
@@ -322,23 +424,25 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 		existingApp.Path != nil && strings.HasPrefix(*existingApp.Path, "pushed:") &&
 		len(dataReq.Config) == 0 && dataReq.AppID == "" {
 		cachedID := strings.TrimPrefix(*existingApp.Path, "pushed:")
-		pushedImagePath, err := securejoin.SecureJoin(filepath.Join(s.DataDir, "webp", device.ID, "pushed"), cachedID+".webp")
-		if err != nil {
-			slog.Error("Failed to resolve pushed image path", "error", err)
-			http.Error(w, "Image not found", http.StatusNotFound)
-			return
-		}
-		imgBytes, err := os.ReadFile(pushedImagePath)
+		pushedImageName := appWebpName(existingApp)
+		imgBytes, err := s.readDeviceImage(device.ID, pushedImageName)
 		if err != nil {
 			// No cached image — fall through to the render path so the caller can
 			// recover by providing an appID and config.
-			slog.Warn("Cached pushed image missing, falling through to render", "path", pushedImagePath)
+			slog.Warn("Cached pushed image missing, falling through to render", "device_id", device.ID, "name", pushedImageName, "error", err)
 		} else {
 			if !dataReq.Background {
 				s.Broadcaster.Notify(device.ID, imgBytes)
 			}
 			if err := s.ensurePushedApp(r.Context(), device.ID, cachedID); err != nil {
 				slog.Error("Error adding pushed app", "error", err)
+			}
+			if dataReq.Sound != "" && !dataReq.Background {
+				baseURL := s.GetDeviceBaseURL(device)
+				soundID := s.qualifyAppSound(dataReq.AppID, dataReq.Sound)
+				if err := s.TriggerDeviceSound(r.Context(), device, soundID, baseURL); err != nil {
+					slog.Error("Failed to trigger device sound on push_app cached", "device", device.ID, "error", err)
+				}
 			}
 			w.WriteHeader(http.StatusOK)
 			if _, err := w.Write([]byte("App pushed.")); err != nil {
@@ -358,7 +462,7 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 		// 1. Check System Apps
 		for _, app := range s.ListSystemApps() {
 			if app.ID == dataReq.AppID {
-				appPath = filepath.Join(s.DataDir, app.Path)
+				appPath = app.Path
 				break
 			}
 		}
@@ -368,7 +472,7 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 			userApps := apps.ListUserApps(s.DataDir, user.Username)
 			for _, app := range userApps {
 				if app.ID == dataReq.AppID { // AppID for user apps is folder name
-					appPath = filepath.Join(s.DataDir, app.Path)
+					appPath, appOwner = app.Path, user.Username
 					break
 				}
 			}
@@ -380,7 +484,15 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	imgBytes, _, err := s.RenderApp(r.Context(), device, existingApp, appPath, dataReq.Config)
+	src, err := s.openAppSource(appOwner, appPath)
+	if err != nil {
+		slog.Error("Failed to open app source", "path", appPath, "error", err)
+		http.Error(w, "Invalid app path", http.StatusBadRequest)
+		return
+	}
+	defer func() { _ = src.Close() }()
+
+	imgBytes, _, err := s.RenderApp(r.Context(), device, existingApp, src, dataReq.Config)
 	if err != nil {
 		slog.Error("Failed to render app", "error", err)
 		http.Error(w, "Rendering failed", http.StatusInternalServerError)
@@ -402,16 +514,16 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Notify device via Websocket only if this is a foreground push
-	sent := false
-	if !dataReq.Background {
-		sent = s.Broadcaster.Notify(device.ID, imgBytes)
+	if err := s.processPushedImage(r.Context(), device, installationID, dataReq.CoalesceID, dataReq.Background, imgBytes); err != nil {
+		http.Error(w, fmt.Sprintf("Failed to process pushed app: %v", err), http.StatusInternalServerError)
+		return
 	}
 
-	if !sent || installationID != "" {
-		if err := s.savePushedImage(device.ID, installationID, dataReq.CoalesceID, imgBytes); err != nil {
-			http.Error(w, "Failed to save image", http.StatusInternalServerError)
-			return
+	if dataReq.Sound != "" && !dataReq.Background {
+		baseURL := s.GetDeviceBaseURL(device)
+		soundID := s.qualifyAppSound(dataReq.AppID, dataReq.Sound)
+		if err := s.TriggerDeviceSound(r.Context(), device, soundID, baseURL); err != nil {
+			slog.Error("Failed to trigger device sound on push_app", "device", device.ID, "error", err)
 		}
 	}
 
@@ -479,8 +591,10 @@ type PushData struct {
 	CoalesceID        string `json:"coalesceID"`
 	Image             string `json:"image"`
 	Background        bool   `json:"background"`
+	Sound             string `json:"sound,omitempty"`
 }
 
+// handlePushImage pushes a pre-rendered image binary or animation to a device via the API.
 func (s *Server) handlePushImage(w http.ResponseWriter, r *http.Request) {
 	device := GetDevice(r)
 
@@ -493,6 +607,10 @@ func (s *Server) handlePushImage(w http.ResponseWriter, r *http.Request) {
 	installID := dataReq.InstallationID
 	if installID == "" {
 		installID = dataReq.InstallationIDAlt
+	}
+	if installID != "" && !validInstallationID(installID) {
+		http.Error(w, "Invalid installation ID", http.StatusBadRequest)
+		return
 	}
 
 	imgBytes, err := base64.StdEncoding.DecodeString(dataReq.Image)
@@ -507,16 +625,15 @@ func (s *Server) handlePushImage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Notify device via Websocket only if this is a foreground push
-	sent := false
-	if !dataReq.Background {
-		sent = s.Broadcaster.Notify(device.ID, imgBytes)
+	if err := s.processPushedImage(r.Context(), device, installID, dataReq.CoalesceID, dataReq.Background, imgBytes); err != nil {
+		http.Error(w, fmt.Sprintf("Failed to process pushed image: %v", err), http.StatusInternalServerError)
+		return
 	}
 
-	if !sent || installID != "" {
-		if err := s.savePushedImage(device.ID, installID, dataReq.CoalesceID, imgBytes); err != nil {
-			http.Error(w, fmt.Sprintf("Failed to save image: %v", err), http.StatusInternalServerError)
-			return
+	if dataReq.Sound != "" && !dataReq.Background {
+		baseURL := s.GetDeviceBaseURL(device)
+		if err := s.TriggerDeviceSound(r.Context(), device, dataReq.Sound, baseURL); err != nil {
+			slog.Error("Failed to trigger device sound on push image", "device", device.ID, "error", err)
 		}
 	}
 
@@ -527,7 +644,85 @@ func (s *Server) handlePushImage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) savePushedImage(deviceID, installID, coalesceID string, data []byte) error {
+// processPushedImage handles chunking, storage, and device notifications for pushed images/apps.
+func (s *Server) processPushedImage(ctx context.Context, device *data.Device, installID, coalesceID string, background bool, imgBytes []byte) error {
+	maxChunkSize := s.GetMaxChunkSizeForDevice(device)
+	var chunks []chunker.RenderChunk
+
+	var app *data.App
+	if installID != "" {
+		if a, err := gorm.G[data.App](s.DB).Where("device_id = ? AND path = ?", device.ID, "pushed:"+installID).First(ctx); err == nil {
+			app = &a
+		}
+	}
+
+	if maxChunkSize > 0 && len(imgBytes) > maxChunkSize {
+		maxChunkDurationMs := s.GetMaxChunkDurationForDevice(device)
+		dwellSecs := 0
+		if app != nil {
+			dwellSecs = device.GetEffectiveDwellTime(app)
+		}
+		if dwellSecs <= 0 {
+			dwellSecs = device.GetEffectiveDwellTime(nil)
+		}
+		if dwellSecs <= 0 {
+			dwellSecs = 10
+		}
+
+		splitChunks, err := chunker.SplitWebPBytesIntoChunks(imgBytes, maxChunkSize, maxChunkDurationMs, dwellSecs*1000)
+		if err == nil && len(splitChunks) > 1 {
+			chunks = splitChunks
+		}
+	}
+
+	if len(chunks) > 1 {
+		if app != nil {
+			// Persistent pushed app with multiple chunks
+			if err := s.saveAppChunks(device.ID, app, chunks); err != nil {
+				return err
+			}
+			if !background {
+				s.Broadcaster.Notify(device.ID, DevicePreviewMessage{
+					App:    app,
+					Chunks: chunks,
+				})
+			}
+			return nil
+		}
+
+		// Ephemeral pushed image with multiple chunks (no persistent app)
+		// Broadcast to active WebSocket streaming subscribers first; save chunk 0 as fallback
+		// for HTTP polling only when no subscriber is actively connected.
+		sent := false
+		if !background {
+			sent = s.Broadcaster.Notify(device.ID, DevicePreviewMessage{
+				App:    nil,
+				Chunks: chunks,
+			})
+		}
+		if !sent {
+			if err := s.savePushedImage(device.ID, "", coalesceID, chunks[0].WebPBytes); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	// Single chunk / non-chunked flow
+	sent := false
+	if !background {
+		sent = s.Broadcaster.Notify(device.ID, imgBytes)
+	}
+
+	if !sent || installID != "" {
+		if err := s.savePushedImage(device.ID, installID, coalesceID, imgBytes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) savePushedImage(deviceID, installID, coalesceID string, imgData []byte) error {
 	dir, err := s.ensureDeviceImageDir(deviceID)
 	if err != nil {
 		return fmt.Errorf("failed to get device webp directory: %w", err)
@@ -541,7 +736,7 @@ func (s *Server) savePushedImage(deviceID, installID, coalesceID string, data []
 	var filename string
 	if installID != "" {
 		// Image push with installID: stable filename, always replaces
-		filename = installID + ".webp"
+		filename = path.Base(pushedWebpName(installID))
 	} else if coalesceID != "" {
 		// Validate coalesceID to prevent path traversal and suffix collisions.
 		if len(coalesceID) > 64 {
@@ -579,13 +774,17 @@ func (s *Server) savePushedImage(deviceID, installID, coalesceID string, data []
 		filename = fmt.Sprintf("__%d.webp", time.Now().UnixNano())
 	}
 
-	path, err := securejoin.SecureJoin(dir, filename)
-	if err != nil {
+	if err := s.writeDeviceImage(deviceID, path.Join("pushed", filename), imgData); err != nil {
 		return err
 	}
 
-	if err := os.WriteFile(path, data, 0644); err != nil {
-		return err
+	// Invalidate any cached chunks for this pushed app
+	if installID != "" {
+		pushedPath := "pushed:" + installID
+		if app, err := gorm.G[data.App](s.DB).Where("device_id = ? AND path = ?", deviceID, pushedPath).First(context.Background()); err == nil {
+			s.cleanupAppChunks(deviceID, &app)
+			s.invalidateAppChunks(deviceID, app.Iname)
+		}
 	}
 
 	// Clean up anonymous ephemeral files older than 24 hours.
@@ -661,6 +860,7 @@ func (s *Server) ensurePushedApp(ctx context.Context, deviceID, installID string
 	return gorm.G[data.App](s.DB).Create(ctx, &newApp)
 }
 
+// handlePatchDevice updates device settings (brightness, volume, night/dim mode, pinned app) via the API.
 func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	// Auth handled by middleware, get device
 	device := GetDevice(r)
@@ -674,8 +874,20 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	if update.Brightness != nil {
 		device.Brightness = data.Brightness(*update.Brightness)
 	}
+	if update.Volume != nil {
+		vol := *update.Volume
+		if vol < 0 {
+			vol = 0
+		} else if vol > 100 {
+			vol = 100
+		}
+		device.Volume = vol
+	}
 	if update.IntervalSec != nil {
 		device.DefaultInterval = *update.IntervalSec
+	}
+	if update.Muted != nil {
+		device.Muted = *update.Muted
 	}
 	nightModeWasEnabled := device.NightModeEnabled
 	modeSnapshotBefore := snapshotDeviceMode(device)
@@ -688,6 +900,9 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if update.NightModeEnabled != nil {
 		device.NightModeEnabled = *update.NightModeEnabled
+	}
+	if update.NightModeMute != nil {
+		device.NightModeMute = *update.NightModeMute
 	}
 	if update.AutoDim != nil {
 		device.NightModeEnabled = *update.AutoDim
@@ -704,6 +919,14 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	if update.NightModeBrightness != nil {
 		device.NightBrightness = data.Brightness(*update.NightModeBrightness)
 	}
+	if update.NightModeVolume != nil {
+		if *update.NightModeVolume >= 0 && *update.NightModeVolume <= 100 {
+			device.NightModeVolume = update.NightModeVolume
+		} else {
+			http.Error(w, "Night mode volume must be between 0 and 100", http.StatusBadRequest)
+			return
+		}
+	}
 	if update.PinnedApp != nil {
 		if *update.PinnedApp != "" {
 			if device.GetApp(*update.PinnedApp) == nil {
@@ -718,21 +941,53 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A start or end time replaces a sunrise or sunset boundary, so it takes
+	// effect; a schedule in the same request is applied after it.
+	nightScheduleWas, dimScheduleWas := device.NightSchedule, device.DimSchedule
 	if update.NightModeStartTime != nil {
 		device.NightStart = *update.NightModeStartTime
+		device.NightSchedule.Start = nil
 	}
 	if update.NightModeEndTime != nil {
 		device.NightEnd = *update.NightModeEndTime
+		device.NightSchedule.End = nil
 	}
 	if update.DimModeStartTime != nil {
 		device.DimTime = update.DimModeStartTime
+		device.DimSchedule.Start = nil
+	}
+	if update.NightModeSchedule != nil {
+		device.NightSchedule = update.NightModeSchedule.toData()
+	}
+	if update.DimModeSchedule != nil {
+		device.DimSchedule = update.DimModeSchedule.toData()
+	}
+	if err := device.ValidateSchedules(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if (device.NightSchedule.UsesSun() || device.DimSchedule.UsesSun()) && !device.HasCoordinates() {
+		http.Error(w, "Set the device location to use sunrise and sunset", http.StatusBadRequest)
+		return
 	}
 	if update.DimModeBrightness != nil {
 		val := data.Brightness(*update.DimModeBrightness)
 		device.DimBrightness = &val
 	}
+	if update.DimModeMute != nil {
+		device.DimModeMute = *update.DimModeMute
+	}
+	if update.DimModeVolume != nil {
+		if *update.DimModeVolume >= 0 && *update.DimModeVolume <= 100 {
+			device.DimModeVolume = update.DimModeVolume
+		} else {
+			http.Error(w, "Dim mode volume must be between 0 and 100", http.StatusBadRequest)
+			return
+		}
+	}
 
-	if !device.NightModeEnabled || nightModeWasEnabled != device.NightModeEnabled || nightStartWas != device.NightStart || nightEndWas != device.NightEnd {
+	if !device.NightModeEnabled || nightModeWasEnabled != device.NightModeEnabled || nightStartWas != device.NightStart || nightEndWas != device.NightEnd ||
+		!reflect.DeepEqual(nightScheduleWas, device.NightSchedule) {
 		clearNightModeOverride(device)
 	}
 	if update.NightModeActive != nil {
@@ -745,7 +1000,8 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 	if device.DimTime != nil {
 		currentDimTime = *device.DimTime
 	}
-	if !device.DimModeEnabled || dimModeWasEnabled != device.DimModeEnabled || dimTimeWas != currentDimTime {
+	if !device.DimModeEnabled || dimModeWasEnabled != device.DimModeEnabled || dimTimeWas != currentDimTime ||
+		!reflect.DeepEqual(dimScheduleWas, device.DimSchedule) {
 		clearDimModeOverride(device)
 	}
 	if update.DimModeActive != nil {
@@ -759,6 +1015,9 @@ func (s *Server) handlePatchDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to update device", http.StatusInternalServerError)
 		return
 	}
+
+	// Notify Device (Websocket)
+	s.Broadcaster.Notify(device.ID, nil)
 
 	// Notify Dashboard
 	user := GetUser(r)
@@ -792,9 +1051,11 @@ type InstallationUpdate struct {
 	RecurrenceEndDate   *string              `json:"recurrenceEndDate"`
 
 	// Render behavior
-	AutoPin           *bool   `json:"autoPin"`
-	ColorFilter       *string `json:"colorFilter"`       // "" or "inherit" clears
-	ShowFullAnimation *string `json:"showFullAnimation"` // "auto" clears; else a bool
+	AutoPin                  *bool   `json:"autoPin"`
+	ColorFilter              *string `json:"colorFilter"`       // "" or "inherit" clears
+	ShowFullAnimation        *string `json:"showFullAnimation"` // "auto" clears; else a bool
+	NotificationSound        *string `json:"notificationSound"`
+	NotificationSoundTrigger *string `json:"notificationSoundTrigger"`
 
 	// App config, matching what the config page already stores. Write-only:
 	// GET never returns it, because it commonly holds API keys and OAuth
@@ -803,6 +1064,7 @@ type InstallationUpdate struct {
 	Config *map[string]any `json:"config"`
 }
 
+// handlePatchInstallation updates app installation settings (enabled, sound, timing) via the API.
 func (s *Server) handlePatchInstallation(w http.ResponseWriter, r *http.Request) {
 	iname := r.PathValue("iname")
 
@@ -942,6 +1204,30 @@ func (s *Server) handlePatchInstallation(w http.ResponseWriter, r *http.Request)
 			app.ShowFullAnimation = &val
 		}
 	}
+	if update.NotificationSound != nil {
+		clean := strings.TrimSpace(*update.NotificationSound)
+		if clean == "" || clean == "none" {
+			app.NotificationSound = nil
+			app.NotificationSoundTrigger = ""
+		} else {
+			app.NotificationSound = &clean
+			if app.NotificationSoundTrigger == "" {
+				app.NotificationSoundTrigger = "every_display"
+			}
+		}
+	}
+	if update.NotificationSoundTrigger != nil {
+		if app.NotificationSound == nil {
+			app.NotificationSoundTrigger = ""
+		} else if *update.NotificationSoundTrigger == "every_display" || *update.NotificationSoundTrigger == "every_render" {
+			app.NotificationSoundTrigger = "every_display"
+		} else if *update.NotificationSoundTrigger == "on_change" || *update.NotificationSoundTrigger == "app_request" {
+			app.NotificationSoundTrigger = *update.NotificationSoundTrigger
+		} else {
+			app.NotificationSoundTrigger = ""
+		}
+	}
+
 	if update.Config != nil {
 		app.Config = *update.Config
 	}
@@ -1009,55 +1295,23 @@ func (s *Server) handlePatchInstallation(w http.ResponseWriter, r *http.Request)
 // removeAppRenders deletes the rendered webp files belonging to an
 // installation, both the timestamped renders and any pushed image.
 func (s *Server) removeAppRenders(deviceID, iname string) {
-	// iname becomes a path component here. Every app the UI and the API
+	// iname becomes part of a filename here. Every app the UI and the API
 	// create gets a server-generated numeric iname, but handleImportDeviceConfig
-	// stores whatever an uploaded config carries, so treat it as untrusted:
-	// only a plain filename component is safe to build a path from.
-	if !isSafePathComponent(iname) {
-		slog.Error("Refusing render cleanup for unsafe installation name", "device_id", deviceID, "iname", iname)
-		return
-	}
-
-	webpDir, err := s.ensureDeviceImageDir(deviceID)
+	// stores whatever an uploaded config carries, so all access goes through
+	// the device image root.
+	root, err := s.openDeviceImageRoot(deviceID)
 	if err != nil {
-		slog.Error("Failed to get device webp directory for app disable cleanup", "device_id", deviceID, "error", err)
+		slog.Error("Failed to open device webp directory for app disable cleanup", "device_id", deviceID, "error", err)
 		return
 	}
+	defer func() { _ = root.Close() }()
 
-	// Match on the name rather than globbing: glob metacharacters in an
-	// imported iname would otherwise widen the pattern past this app's files.
-	entries, err := os.ReadDir(webpDir)
-	if err != nil {
-		slog.Error("Failed to read device webp directory for app disable cleanup", "device_id", deviceID, "error", err)
-		return
-	}
-	suffix := fmt.Sprintf("-%s.webp", iname)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), suffix) {
-			continue
-		}
-		path := filepath.Join(webpDir, entry.Name())
-		if err := os.Remove(path); err != nil {
-			slog.Error("Failed to remove webp file on app disable", "path", path, "error", err)
-		}
-	}
+	removeAppWebps(root, iname)
 
 	// Also check for pushed webp files
-	pushedWebpPath := filepath.Join(webpDir, "pushed", fmt.Sprintf("%s.webp", iname))
-	if _, err := os.Stat(pushedWebpPath); err == nil {
-		if err := os.Remove(pushedWebpPath); err != nil {
-			slog.Error("Failed to remove pushed webp file on app disable", "path", pushedWebpPath, "error", err)
-		}
+	if err := root.Remove(pushedWebpName(iname)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Error("Failed to remove pushed webp file on app disable", "device_id", deviceID, "iname", iname, "error", err)
 	}
-}
-
-// isSafePathComponent reports whether name can be joined into a path as a
-// single element without escaping the directory it is joined to.
-func isSafePathComponent(name string) bool {
-	if name == "" || name == "." || name == ".." {
-		return false
-	}
-	return filepath.Base(name) == name
 }
 
 func (s *Server) handleDeleteInstallationAPI(w http.ResponseWriter, r *http.Request) {
@@ -1076,34 +1330,39 @@ func (s *Server) handleDeleteInstallationAPI(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
+	// Open the image root first so a failure leaves the app in place to retry.
+	webpRoot, err := s.openDeviceImageRoot(device.ID)
+	if err != nil {
+		slog.Error("Failed to open device webp directory for app delete cleanup", "device_id", device.ID, "error", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	defer func() { _ = webpRoot.Close() }()
+
 	// Delete the app
-	if _, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Delete(r.Context()); err != nil {
+	if err := s.DB.Transaction(func(tx *gorm.DB) error {
+		if err := deleteOAuthTokensForApp(r.Context(), tx, &app); err != nil {
+			return err
+		}
+		_, err := gorm.G[data.App](tx).Where("id = ?", app.ID).Delete(r.Context())
+		return err
+	}); err != nil {
 		http.Error(w, "Failed to delete app", http.StatusInternalServerError)
 		return
 	}
 
 	// Clean up files using the actual iname
-	webpDir, err := s.ensureDeviceImageDir(device.ID)
-	if err != nil {
-		slog.Error("Failed to get device webp directory for app delete cleanup", "device_id", device.ID, "error", err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	}
 	// Clean up pushed app image if applicable
-	if app.Pushed && app.Path != nil && len(*app.Path) > 7 && (*app.Path)[:7] == "pushed:" {
-		pushedID := (*app.Path)[7:]
-		pushedWebpPath := filepath.Join(webpDir, "pushed", pushedID+".webp")
-		if err := os.Remove(pushedWebpPath); err != nil && !os.IsNotExist(err) {
-			slog.Error("Failed to remove pushed webp file", "path", pushedWebpPath, "error", err)
+	if app.Pushed && app.Path != nil && strings.HasPrefix(*app.Path, "pushed:") {
+		pushedName := appWebpName(&app)
+		if err := webpRoot.Remove(pushedName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Error("Failed to remove pushed webp file", "device_id", device.ID, "name", pushedName, "error", err)
 		}
 	}
 
-	matches, _ := filepath.Glob(filepath.Join(webpDir, fmt.Sprintf("*-%s.webp", app.Iname)))
-	for _, match := range matches {
-		if err := os.Remove(match); err != nil {
-			slog.Error("Failed to remove webp file", "path", match, "error", err)
-		}
-	}
+	removeAppWebps(webpRoot, app.Iname)
+	s.cleanupAppChunks(device.ID, &app)
+	s.invalidateAppChunks(device.ID, app.Iname)
 
 	// Notify Dashboard
 	user := GetUser(r)
@@ -1140,6 +1399,7 @@ type FirmwareSettingsUpdate struct {
 	ColorOrder         *string `json:"colorOrder"`
 	DisableTouch       *bool   `json:"disableTouch"`
 	TouchBeep          *bool   `json:"touchBeep"`
+	StartupSound       *bool   `json:"startupSound"`
 	WifiPowerSave      *int    `json:"wifiPowerSave"`
 	ImageURL           *string `json:"imageUrl"`
 	Hostname           *string `json:"hostname"`
@@ -1147,6 +1407,7 @@ type FirmwareSettingsUpdate struct {
 	SyslogAddr         *string `json:"syslogAddr"`
 }
 
+// handleUpdateFirmwareSettingsAPI updates network and logging firmware settings via the API.
 func (s *Server) handleUpdateFirmwareSettingsAPI(w http.ResponseWriter, r *http.Request) {
 	device := GetDevice(r)
 
@@ -1187,6 +1448,15 @@ func (s *Server) handleUpdateFirmwareSettingsAPI(w http.ResponseWriter, r *http.
 	if update.TouchBeep != nil {
 		payload["touch_beep"] = *update.TouchBeep
 	}
+	if update.StartupSound != nil {
+		payload["startup_sound"] = *update.StartupSound
+		device.Info.StartupSound = update.StartupSound
+		if err := s.DB.Model(&data.Device{ID: device.ID}).Update("info", device.Info).Error; err != nil {
+			slog.Error("Failed to update device info in DB", "error", err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
+	}
 	if update.WifiPowerSave != nil {
 		payload["wifi_power_save"] = *update.WifiPowerSave
 	}
@@ -1220,10 +1490,99 @@ func (s *Server) handleUpdateFirmwareSettingsAPI(w http.ResponseWriter, r *http.
 	}
 }
 
+// qualifyAppSound resolves sound identifiers, adding app prefixes only for non-default, non-custom, non-URL sounds.
+func (s *Server) qualifyAppSound(appID, soundID string) string {
+	if appID == "" || soundID == "" || strings.Contains(soundID, ":") ||
+		strings.HasPrefix(soundID, "http://") || strings.HasPrefix(soundID, "https://") {
+		return soundID
+	}
+	for _, def := range DefaultNotificationSounds {
+		if strings.EqualFold(soundID, def.Name) || soundID == strings.TrimPrefix(def.ID, "default:") {
+			return soundID
+		}
+	}
+	if s != nil {
+		if customPath, err := securejoin.SecureJoin(s.SoundsDir(), soundID); err == nil {
+			if fi, err := os.Stat(customPath); err == nil && !fi.IsDir() {
+				return soundID
+			}
+		}
+	}
+	return fmt.Sprintf("app:%s:%s", appID, soundID)
+}
+
+// handleTriggerSoundAPI handles programmatic sound playback requests via the /v0/devices/{id}/sound API.
+func (s *Server) handleTriggerSoundAPI(w http.ResponseWriter, r *http.Request) {
+	device := GetDevice(r)
+
+	// Limit JSON request body size to 1MB
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+	var payload struct {
+		Sound string `json:"sound"`
+		URL   string `json:"url"`
+		AppID string `json:"app_id"`
+		App   string `json:"app"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, "Invalid JSON", http.StatusBadRequest)
+		return
+	}
+
+	target := payload.Sound
+	if payload.URL != "" {
+		target = payload.URL
+	}
+	appID := payload.AppID
+	if appID == "" {
+		appID = payload.App
+	}
+	target = s.qualifyAppSound(appID, target)
+
+	if target == "" {
+		http.Error(w, "sound or url is required", http.StatusBadRequest)
+		return
+	}
+
+	baseURL := s.GetDeviceBaseURL(device)
+	if device.IsMuted() {
+		http.Error(w, "Device is muted", http.StatusConflict)
+		return
+	}
+	resolvedPayload := s.ResolveSoundPayload(device, baseURL, target)
+	if resolvedPayload == "" {
+		if device.GetAudioCapability() == data.AudioCapNone {
+			http.Error(w, "Device audio capability is disabled or none", http.StatusBadRequest)
+		} else {
+			http.Error(w, "Sound not found or not playable on this device", http.StatusBadRequest)
+		}
+		return
+	}
+
+	if err := s.TriggerDeviceSound(r.Context(), device, target, baseURL); err != nil {
+		slog.Error("Failed to trigger device sound via API", "device", device.ID, "error", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"device":  device.ID,
+		"sound":   target,
+		"payload": resolvedPayload,
+	}); err != nil {
+		slog.Error("Failed to encode trigger sound response", "error", err)
+	}
+}
+
+// SetupAPIRoutes registers all v0 REST API endpoints on the server router.
 func (s *Server) SetupAPIRoutes() {
 	// API v0 Group - authenticated with Middleware
 	s.Router.Handle("GET /v0/devices", s.APIAuthMiddleware(http.HandlerFunc(s.handleListDevices)))
 	s.Router.Handle("GET /v0/devices/{id}", s.APIAuthMiddleware(s.RequireDevice(s.handleGetDevice)))
+	s.Router.Handle("POST /v0/devices/{id}/sound", s.APIAuthMiddleware(s.RequireDevice(s.handleTriggerSoundAPI)))
 	s.Router.Handle("POST /v0/devices/{id}/push", s.APIAuthMiddleware(s.RequireDevice(s.handlePushImage)))
 	s.Router.Handle("POST /v0/devices/{id}/push_app", s.APIAuthMiddleware(s.RequireDevice(s.handlePushApp)))
 	s.Router.Handle("POST /v0/devices/{id}/update_firmware_settings", s.APIAuthMiddleware(s.RequireDevice(s.handleUpdateFirmwareSettingsAPI)))

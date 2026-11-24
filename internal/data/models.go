@@ -37,7 +37,9 @@ const (
 	DeviceMatrixPortal
 	DeviceMatrixPortalWS
 	DeviceMatrixPortalSquare
+	DeviceMatrixPortalWide
 	DeviceWaveshareS3
+	DeviceWaveshareS3Wide
 	DevicePixoticker
 	DeviceRaspberryPi
 	DeviceRaspberryPiWide
@@ -54,7 +56,9 @@ var DeviceTypeToString = map[DeviceType]string{
 	DeviceMatrixPortal:       "matrixportal_s3",
 	DeviceMatrixPortalWS:     "matrixportal_s3_waveshare",
 	DeviceMatrixPortalSquare: "matrixportal_s3_square",
+	DeviceMatrixPortalWide:   "matrixportal_s3_wide",
 	DeviceWaveshareS3:        "waveshare_s3",
+	DeviceWaveshareS3Wide:    "waveshare_s3_wide",
 	DevicePixoticker:         "pixoticker",
 	DeviceRaspberryPi:        "raspberrypi",
 	DeviceRaspberryPiWide:    "raspberrypi_wide",
@@ -95,7 +99,9 @@ var DeviceTypeDefaultBrightnessScale = map[DeviceType]string{
 	DeviceMatrixPortal:       S3BrightnessScale,
 	DeviceMatrixPortalWS:     S3BrightnessScale,
 	DeviceMatrixPortalSquare: S3BrightnessScale,
+	DeviceMatrixPortalWide:   S3BrightnessScale,
 	DeviceWaveshareS3:        S3BrightnessScale,
+	DeviceWaveshareS3Wide:    S3BrightnessScale,
 	DevicePixoticker:         S3BrightnessScale,
 	DeviceRaspberryPi:        S3BrightnessScale,
 	DeviceRaspberryPiWide:    S3BrightnessScale,
@@ -137,12 +143,63 @@ func (dt DeviceType) String() string {
 		return "MatrixPortal S3 Waveshare"
 	case DeviceMatrixPortalSquare:
 		return "MatrixPortal S3 Square"
+	case DeviceMatrixPortalWide:
+		return "MatrixPortal S3 Wide"
 	case DeviceWaveshareS3:
 		return "Waveshare S3"
+	case DeviceWaveshareS3Wide:
+		return "Waveshare S3 Wide"
 	case DeviceOther:
 		return "Other"
 	default:
 		return "Unknown"
+	}
+}
+
+type AudioCapability string
+
+const (
+	AudioCapNone  AudioCapability = "none"
+	AudioCapPiezo AudioCapability = "piezo"
+	AudioCapFull  AudioCapability = "full"
+)
+
+// DefaultAudioCapability returns the default audio hardware capability for the device type.
+func (dt DeviceType) DefaultAudioCapability() AudioCapability {
+	switch dt {
+	case DeviceTidbytGen2:
+		return AudioCapPiezo
+	case DeviceRaspberryPi, DeviceRaspberryPiWide, DeviceRaspberryPiSquare:
+		return AudioCapFull
+	default:
+		return AudioCapNone
+	}
+}
+
+// HasSpeaker reports whether the device type has built-in audio hardware (e.g. Tidbyt Gen2 buzzer or Raspberry Pi audio).
+func (dt DeviceType) HasSpeaker() bool {
+	return dt.DefaultAudioCapability() != AudioCapNone
+}
+
+// SupportsAudio reports whether the device type can support audio capabilities
+// (either built-in hardware or user-configured hardware on DIY boards).
+// Closed commercial hardware lacking audio components (such as Tidbyt Gen 1 and Pixoticker) returns false.
+func (dt DeviceType) SupportsAudio() bool {
+	switch dt {
+	case DeviceTidbytGen1, DevicePixoticker:
+		return false
+	default:
+		return true
+	}
+}
+
+// IsRaspberryPi reports whether the device type is a Raspberry Pi variant running Tronberry.
+func (dt DeviceType) IsRaspberryPi() bool {
+	switch dt {
+	case DeviceRaspberryPi, DeviceRaspberryPiWide, DeviceRaspberryPiSquare:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -463,6 +520,7 @@ type DeviceInfo struct {
 	ColorOrder         *string      `json:"color_order"`
 	DisableTouch       *bool        `json:"disable_touch"`
 	TouchBeep          *bool        `json:"touch_beep"`
+	StartupSound       *bool        `json:"startup_sound"`
 	ImageURL           *string      `json:"image_url"`
 	Hostname           *string      `json:"hostname"`
 	SNTPServer         *string      `json:"sntp_server"`
@@ -583,6 +641,56 @@ type OIDCIdentity struct {
 	UpdatedAt time.Time
 }
 
+// OAuthClient is an application registered with an OAuth2 provider by a user
+// (for themselves) or an admin (shared with every user of the server). Apps
+// declare the provider's endpoints in their schema; a client is offered to an
+// app only when its IssuerKey matches the app's.
+type OAuthClient struct {
+	ID                    string    `gorm:"primaryKey"             json:"id"` // random hex, part of the redirect URI
+	Name                  string    `json:"name"`
+	OwnerUsername         string    `gorm:"index"                  json:"owner_username"`
+	Shared                bool      `gorm:"default:false"          json:"shared"` // usable by every user; admins only
+	AuthorizationEndpoint string    `json:"authorization_endpoint"`               // canonical form
+	TokenEndpoint         string    `json:"token_endpoint"`                       // canonical form
+	IssuerKey             string    `json:"issuer_key"`                           // not indexed: MySQL would cap an indexed string at 191 characters
+	ClientID              string    `json:"client_id"`
+	ClientSecret          Secret    `gorm:"type:text"              json:"-"` // write-only, empty for public clients
+	CreatedAt             time.Time `json:"created_at"`
+	UpdatedAt             time.Time `json:"updated_at"`
+}
+
+func (OAuthClient) TableName() string { return "oauth_clients" }
+
+// OAuthTokenStatus says whether a stored OAuth token still works.
+type OAuthTokenStatus string
+
+const (
+	OAuthTokenOK             OAuthTokenStatus = "ok"
+	OAuthTokenReauthRequired OAuthTokenStatus = "reauth_required"
+)
+
+// OAuthToken is the token one app installation got for one of its OAuth2
+// schema fields. It is kept out of App.Config: the server refreshes it and
+// hands the app only the access token, at render time.
+type OAuthToken struct {
+	ID            uint   `gorm:"primaryKey"`
+	AppID         uint   `gorm:"uniqueIndex:idx_oauth_token_app_field,priority:1"`
+	FieldID       string `gorm:"uniqueIndex:idx_oauth_token_app_field,priority:2"`
+	DeviceID      string `gorm:"index"` // with Iname, guards against a reused App ID
+	Iname         string
+	OAuthClientID string `gorm:"column:oauth_client_id;index"`
+	AccessToken   Secret `gorm:"type:text"`
+	RefreshToken  Secret `gorm:"type:text"`
+	TokenType     string
+	Expiry        *time.Time
+	Scopes        string           // space-separated, as requested
+	Status        OAuthTokenStatus `gorm:"default:'ok'"`
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+func (OAuthToken) TableName() string { return "oauth_tokens" }
+
 type App struct {
 	// Composite key might be better, but a surrogate ID is easier for GORM
 	ID uint `gorm:"primaryKey" json:"id"`
@@ -613,12 +721,17 @@ type App struct {
 	RecurrenceStartDate *string        `json:"recurrence_start_date"` // YYYY-MM-DD
 	RecurrenceEndDate   *string        `json:"recurrence_end_date"`   // YYYY-MM-DD
 
-	Config            JSONMap      `gorm:"type:text"           json:"config"`
-	EmptyLastRender   bool         `json:"empty_last_render"`
-	RenderMessages    StringSlice  `gorm:"type:text"           json:"render_messages"`
-	AutoPin           bool         `json:"auto_pin"`
-	ColorFilter       *ColorFilter `json:"color_filter"`
-	ShowFullAnimation *bool        `json:"show_full_animation"`
+	Config                   JSONMap      `gorm:"type:text"                       json:"config"`
+	EmptyLastRender          bool         `json:"empty_last_render"`
+	RenderMessages           StringSlice  `gorm:"type:text"                       json:"render_messages"`
+	AutoPin                  bool         `json:"auto_pin"`
+	ColorFilter              *ColorFilter `json:"color_filter"`
+	ShowFullAnimation        *bool        `json:"show_full_animation"`
+	NotificationSound        *string      `json:"notification_sound"`
+	NotificationSoundTrigger string       `json:"notification_sound_trigger"` // "every_display", "on_change" or "app_request"
+	LastRenderHash           string       `json:"last_render_hash"`
+	LastSoundAt              *time.Time   `json:"last_sound_at,omitempty"`
+	LastSoundRequestID       string       `json:"last_sound_request_id,omitempty"` // last render.Root(sound_id) played for "app_request"
 }
 
 type Device struct {
@@ -646,6 +759,12 @@ type Device struct {
 	DimBrightness          *Brightness `json:"dim_brightness"`
 	DefaultInterval        int         `gorm:"default:15"                          json:"default_interval"`
 
+	// Sun-aware and independent night/dim boundaries. Unset parts fall back
+	// to the HH:MM fields above as described on ModeSchedule; with both empty
+	// the device behaves exactly as before.
+	NightSchedule ModeSchedule `gorm:"type:text" json:"night_schedule"`
+	DimSchedule   ModeSchedule `gorm:"type:text" json:"dim_schedule"`
+
 	Timezone *string `json:"timezone"`
 	Locale   *string `json:"locale"`
 
@@ -672,16 +791,26 @@ type Device struct {
 	RequireAPIKey    bool   `json:"require_api_key"`
 	PendingUpdateURL string `json:"pending_update_url,omitempty"`
 
+	// Audio
+	AudioCapability *AudioCapability `gorm:"type:text"                   json:"audio_capability,omitempty"`
+	Volume          int              `gorm:"default:100"                 json:"volume"`
+	Muted           bool             `gorm:"default:false"               json:"muted"`
+	NightModeMute   bool             `gorm:"default:false"               json:"night_mode_mute"`
+	NightModeVolume *int             `json:"night_mode_volume,omitempty"`
+	DimModeMute     bool             `gorm:"default:false"               json:"dim_mode_mute"`
+	DimModeVolume   *int             `json:"dim_mode_volume,omitempty"`
+
 	// HTTP device commands (delivered via /next response headers)
 	PendingImageURL string `json:"pending_image_url,omitempty"`
 	PendingReboot   bool   `json:"pending_reboot,omitempty"`
+	PendingSound    string `json:"pending_sound,omitempty"`
 
 	Apps []*App `gorm:"foreignKey:DeviceID;references:ID" json:"apps"`
 }
 
 func (dt DeviceType) Supports2x() bool {
 	switch dt {
-	case DeviceRaspberryPiWide, DeviceTronbytS3Wide:
+	case DeviceRaspberryPiWide, DeviceTronbytS3Wide, DeviceMatrixPortalWide, DeviceWaveshareS3Wide:
 		return true
 	default:
 		return false
@@ -721,23 +850,25 @@ func (dt DeviceType) DisplaySize() (width, height int) {
 
 func (dt DeviceType) SupportsFirmware() bool {
 	switch dt {
-	case DeviceTidbytGen1, DeviceTidbytGen2, DevicePixoticker, DeviceTronbytS3, DeviceTronbytS3Wide, DeviceMatrixPortal, DeviceMatrixPortalWS, DeviceMatrixPortalSquare, DeviceWaveshareS3:
+	case DeviceTidbytGen1, DeviceTidbytGen2, DevicePixoticker, DeviceTronbytS3, DeviceTronbytS3Wide, DeviceMatrixPortal, DeviceMatrixPortalWS, DeviceMatrixPortalSquare, DeviceMatrixPortalWide, DeviceWaveshareS3, DeviceWaveshareS3Wide:
 		return true
 	default:
 		return false
 	}
 }
 
+// SupportsOTA reports whether the device type supports over-the-air firmware updates.
 func (dt DeviceType) SupportsOTA() bool {
 	switch dt {
 	// DevicePixoticker is intentionally omitted (not enough flash memory)
-	case DeviceTidbytGen1, DeviceTidbytGen2, DeviceTronbytS3, DeviceTronbytS3Wide, DeviceMatrixPortal, DeviceMatrixPortalWS, DeviceMatrixPortalSquare, DeviceWaveshareS3:
+	case DeviceTidbytGen1, DeviceTidbytGen2, DeviceTronbytS3, DeviceTronbytS3Wide, DeviceMatrixPortal, DeviceMatrixPortalWS, DeviceMatrixPortalSquare, DeviceMatrixPortalWide, DeviceWaveshareS3, DeviceWaveshareS3Wide, DeviceRaspberryPi, DeviceRaspberryPiWide, DeviceRaspberryPiSquare:
 		return true
 	default:
 		return false
 	}
 }
 
+// FirmwareFilename returns the standard binary filename for the device type.
 func (dt DeviceType) FirmwareFilename(swapColors bool) string {
 	switch dt {
 	case DeviceTidbytGen1:
@@ -759,8 +890,14 @@ func (dt DeviceType) FirmwareFilename(swapColors bool) string {
 		return "matrixportal-s3-waveshare.bin"
 	case DeviceMatrixPortalSquare:
 		return "matrixportal-s3-square.bin"
+	case DeviceMatrixPortalWide:
+		return "matrixportal-s3-wide.bin"
 	case DeviceWaveshareS3:
 		return "waveshare-s3.bin"
+	case DeviceWaveshareS3Wide:
+		return "waveshare-s3-wide.bin"
+	case DeviceRaspberryPi, DeviceRaspberryPiWide, DeviceRaspberryPiSquare:
+		return "tronberry"
 	default:
 		return ""
 	}
@@ -776,8 +913,12 @@ func (dt DeviceType) MergedFilename(swapColors bool) string {
 		return "matrixportal-s3_merged.bin"
 	case DeviceMatrixPortalSquare:
 		return "matrixportal-s3-square_merged.bin"
+	case DeviceMatrixPortalWide:
+		return "matrixportal-s3-wide_merged.bin"
 	case DeviceWaveshareS3:
 		return "waveshare-s3_merged.bin"
+	case DeviceWaveshareS3Wide:
+		return "waveshare-s3-wide_merged.bin"
 	default:
 		return ""
 	}
@@ -819,18 +960,13 @@ func (d *Device) GetTimezone() string {
 	return "Local"
 }
 
+// GetLocation returns the *time.Location for GetTimezone, falling back to the
+// server's local timezone if that name cannot be loaded.
 func (d Device) GetLocation() *time.Location {
-	loc := time.Local
-	if d.Timezone != nil {
-		if l, err := time.LoadLocation(*d.Timezone); err == nil {
-			loc = l
-		}
-	} else if d.Location.Timezone != "" {
-		if l, err := time.LoadLocation(d.Location.Timezone); err == nil {
-			loc = l
-		}
+	if loc, err := time.LoadLocation(d.GetTimezone()); err == nil {
+		return loc
 	}
-	return loc
+	return time.Local
 }
 
 func (d Device) getNightScheduleBounds() (string, string) {
@@ -846,15 +982,15 @@ func (d Device) getNightScheduleBounds() (string, string) {
 }
 
 func clockToMinutes(value string) (int, bool) {
-	parts := strings.Split(value, ":")
-	if len(parts) != 2 {
+	hourPart, minutePart, found := strings.Cut(value, ":")
+	if !found || strings.Contains(minutePart, ":") {
 		return 0, false
 	}
-	hours, err := strconv.Atoi(parts[0])
+	hours, err := strconv.Atoi(hourPart)
 	if err != nil || hours < 0 || hours > 23 {
 		return 0, false
 	}
-	minutes, err := strconv.Atoi(parts[1])
+	minutes, err := strconv.Atoi(minutePart)
 	if err != nil || minutes < 0 || minutes > 59 {
 		return 0, false
 	}
@@ -865,54 +1001,14 @@ func (d Device) GetScheduledNightModeIsActiveAt(now time.Time) bool {
 	if !d.NightModeEnabled {
 		return false
 	}
-
-	start, end := d.getNightScheduleBounds()
-	currentMinutes := now.Hour()*60 + now.Minute()
-	startMinutes, startOK := clockToMinutes(start)
-	endMinutes, endOK := clockToMinutes(end)
-	if !startOK || !endOK {
-		return false
-	}
-
-	if startMinutes > endMinutes {
-		return currentMinutes >= startMinutes || currentMinutes <= endMinutes
-	}
-	return currentMinutes >= startMinutes && currentMinutes <= endMinutes
+	return d.scheduleActiveAt(nightSchedule, now)
 }
 
 func (d Device) GetNightModeNextChangeAt(now time.Time) *time.Time {
 	if !d.NightModeEnabled {
 		return nil
 	}
-
-	start, end := d.getNightScheduleBounds()
-	startParsed, err := time.Parse("15:04", start)
-	if err != nil {
-		return nil
-	}
-	endParsed, err := time.Parse("15:04", end)
-	if err != nil {
-		return nil
-	}
-
-	var next *time.Time
-	for dayOffset := 0; dayOffset <= 2; dayOffset++ {
-		day := now.AddDate(0, 0, dayOffset)
-		candidates := []time.Time{
-			time.Date(day.Year(), day.Month(), day.Day(), startParsed.Hour(), startParsed.Minute(), 0, 0, now.Location()),
-			time.Date(day.Year(), day.Month(), day.Day(), endParsed.Hour(), endParsed.Minute(), 0, 0, now.Location()),
-		}
-		for _, candidate := range candidates {
-			if !candidate.After(now) {
-				continue
-			}
-			if next == nil || candidate.Before(*next) {
-				candidateCopy := candidate
-				next = &candidateCopy
-			}
-		}
-	}
-	return next
+	return d.scheduleNextChangeAt(nightSchedule, now)
 }
 
 func (d Device) GetNightModeOverrideActiveAt(now time.Time) bool {
@@ -922,76 +1018,18 @@ func (d Device) GetNightModeOverrideActiveAt(now time.Time) bool {
 	return now.Before(d.NightModeOverrideUntil.In(now.Location()))
 }
 
-func (d Device) getDimScheduleBounds() (string, string, bool) {
-	if d.DimTime == nil || *d.DimTime == "" {
-		return "", "", false
-	}
-	start := *d.DimTime
-	end := "06:00"
-	if d.NightEnd != "" {
-		end = d.NightEnd
-	}
-	return start, end, true
-}
-
 func (d Device) GetScheduledDimModeIsActiveAt(now time.Time) bool {
 	if !d.DimModeEnabled {
 		return false
 	}
-	start, end, ok := d.getDimScheduleBounds()
-	if !ok {
-		return false
-	}
-
-	currentMinutes := now.Hour()*60 + now.Minute()
-	startMinutes, startOK := clockToMinutes(start)
-	endMinutes, endOK := clockToMinutes(end)
-	if !startOK || !endOK {
-		return false
-	}
-
-	if startMinutes > endMinutes {
-		return currentMinutes >= startMinutes || currentMinutes <= endMinutes
-	}
-	return currentMinutes >= startMinutes && currentMinutes <= endMinutes
+	return d.scheduleActiveAt(dimSchedule, now)
 }
 
 func (d Device) GetDimModeNextChangeAt(now time.Time) *time.Time {
 	if !d.DimModeEnabled {
 		return nil
 	}
-	start, end, ok := d.getDimScheduleBounds()
-	if !ok {
-		return nil
-	}
-
-	startParsed, err := time.Parse("15:04", start)
-	if err != nil {
-		return nil
-	}
-	endParsed, err := time.Parse("15:04", end)
-	if err != nil {
-		return nil
-	}
-
-	var next *time.Time
-	for dayOffset := 0; dayOffset <= 2; dayOffset++ {
-		day := now.AddDate(0, 0, dayOffset)
-		candidates := []time.Time{
-			time.Date(day.Year(), day.Month(), day.Day(), startParsed.Hour(), startParsed.Minute(), 0, 0, now.Location()),
-			time.Date(day.Year(), day.Month(), day.Day(), endParsed.Hour(), endParsed.Minute(), 0, 0, now.Location()),
-		}
-		for _, candidate := range candidates {
-			if !candidate.After(now) {
-				continue
-			}
-			if next == nil || candidate.Before(*next) {
-				candidateCopy := candidate
-				next = &candidateCopy
-			}
-		}
-	}
-	return next
+	return d.scheduleNextChangeAt(dimSchedule, now)
 }
 
 func (d Device) GetDimModeOverrideActiveAt(now time.Time) bool {
@@ -1059,6 +1097,7 @@ func (d *Device) GetEffectiveBrightness() int {
 	return brightness
 }
 
+// OTACapable reports whether the device instance supports over-the-air firmware updates.
 func (d *Device) OTACapable() bool {
 	if !d.Type.SupportsOTA() {
 		return false
@@ -1070,11 +1109,25 @@ func (d *Device) OTACapable() bool {
 	if v == "dev" {
 		return true
 	}
+	if d.Type.IsRaspberryPi() {
+		return true
+	}
 	if !strings.HasPrefix(v, "v") {
 		v = "v" + v
 	}
 
 	return semver.Compare(v, minOTAFirmwareVersion) >= 0
+}
+
+// PreferFirmwareUpdateUI reports whether the firmware page should emphasize
+// over-the-air updates over USB flashing. Devices that have never checked in
+// with the server are treated as new setups; once the device has connected or
+// reported a firmware version, updates are prioritized.
+func (d *Device) PreferFirmwareUpdateUI() bool {
+	if d.LastSeen != nil {
+		return true
+	}
+	return d.Info.FirmwareVersion != ""
 }
 
 func (d *Device) SupportsFirmwareFeatures() bool {
@@ -1160,4 +1213,81 @@ func (d Device) BrightnessScaleMap() map[int]int {
 // BrightnessUIScale returns the current brightness level (0-5) for the UI.
 func (d Device) BrightnessUIScale() int {
 	return d.Brightness.UIScale(d.BrightnessScaleMap())
+}
+
+// SupportsAudio reports whether the device type can support audio capabilities.
+func (d Device) SupportsAudio() bool {
+	return d.Type.SupportsAudio()
+}
+
+// GetAudioCapability returns the effective audio capability for the device:
+// explicitly configured setting if present, otherwise default for device type.
+func (d Device) GetAudioCapability() AudioCapability {
+	if d.AudioCapability != nil && *d.AudioCapability != "" {
+		return *d.AudioCapability
+	}
+	return d.Type.DefaultAudioCapability()
+}
+
+// HasSpeaker reports whether the device has speaker or buzzer audio hardware.
+func (d Device) HasSpeaker() bool {
+	return d.GetAudioCapability() != AudioCapNone
+}
+
+// IsMuted reports whether sound notifications are currently suppressed on the device
+// (either manually muted or muted during active night mode or dim mode).
+func (d Device) IsMuted() bool {
+	if d.Muted {
+		return true
+	}
+	if d.NightModeMute && d.GetNightModeIsActive() {
+		return true
+	}
+	if d.DimModeMute && d.GetDimModeIsActive() {
+		return true
+	}
+	return false
+}
+
+// clampVolume clamps a volume level to the valid range [0, 100].
+func clampVolume(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
+// GetVolume returns the device sound volume (0-100).
+func (d Device) GetVolume() int {
+	return clampVolume(d.Volume)
+}
+
+// GetEffectiveVolume returns the device sound volume (0-100), taking active Night Mode or Dim Mode into account.
+func (d Device) GetEffectiveVolume() int {
+	if d.GetNightModeIsActive() && d.NightModeVolume != nil {
+		return clampVolume(*d.NightModeVolume)
+	}
+	if d.GetDimModeIsActive() && d.DimModeVolume != nil {
+		return clampVolume(*d.DimModeVolume)
+	}
+	return d.GetVolume()
+}
+
+// GetNightModeVolume returns the configured Night Mode volume (0-100), or falls back to GetVolume() if unset.
+func (d Device) GetNightModeVolume() int {
+	if d.NightModeVolume != nil {
+		return clampVolume(*d.NightModeVolume)
+	}
+	return d.GetVolume()
+}
+
+// GetDimModeVolume returns the configured Dim Mode volume (0-100), or falls back to GetVolume() if unset.
+func (d Device) GetDimModeVolume() int {
+	if d.DimModeVolume != nil {
+		return clampVolume(*d.DimModeVolume)
+	}
+	return d.GetVolume()
 }

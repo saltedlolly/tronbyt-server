@@ -89,6 +89,15 @@ func (s *Server) handleNextApp(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		// Check for firmware type header (e.g. Tronberry, ESP32)
+		if fwType := r.Header.Get("X-Firmware-Type"); fwType != "" {
+			if freshDevice.Info.FirmwareType != fwType {
+				slog.Debug("Updating firmware_type on /next request", "device", device.ID, "type", fwType)
+				freshDevice.Info.FirmwareType = fwType
+				updated = true
+			}
+		}
+
 		if updated {
 			if _, err := gorm.G[data.Device](tx).Where("id = ?", freshDevice.ID).Update(r.Context(), "info", freshDevice.Info); err != nil {
 				return err
@@ -103,7 +112,7 @@ func (s *Server) handleNextApp(w http.ResponseWriter, r *http.Request) {
 		slog.Error("Failed to update device info transaction", "device", device.ID, "error", err)
 	}
 
-	imgData, app, err := s.GetNextAppImage(r.Context(), device, user, s.GetBaseURL(r))
+	imgData, app, dwell, err := s.GetNextAppImageHTTP(r.Context(), device, user, s.GetBaseURL(r))
 	if err != nil {
 		// Send default image if error (or not found)
 		slog.Error("Failed to get next app image", "device", device.ID, "error", err)
@@ -129,7 +138,6 @@ func (s *Server) handleNextApp(w http.ResponseWriter, r *http.Request) {
 	brightness := device.GetEffectiveBrightness()
 	w.Header().Set("Tronbyt-Brightness", fmt.Sprintf("%d", brightness))
 
-	dwell := device.GetEffectiveDwellTime(app)
 	w.Header().Set("Tronbyt-Dwell-Secs", fmt.Sprintf("%d", dwell))
 
 	if _, err := w.Write(imgData); err != nil {

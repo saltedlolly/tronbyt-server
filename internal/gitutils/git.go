@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/config"
@@ -15,6 +16,25 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/client"
 	"github.com/go-git/go-git/v6/plumbing/transport/http"
 )
+
+// .git/config section and key where cloneRepo records the branch suffix, so
+// EnsureRepo detects a changed or removed suffix without contacting the remote.
+const (
+	recordedBranchSection = "tronbyt"
+	recordedBranchKey     = "branch"
+)
+
+// repoSource is a repo URL with its optional "#branch" suffix split off.
+type repoSource struct {
+	url    string
+	branch string // empty means the remote's default branch
+}
+
+// parseRepoSource splits a configured repo URL into its URL and optional branch suffix.
+func parseRepoSource(raw string) repoSource {
+	repoURL, branch, _ := strings.Cut(raw, "#")
+	return repoSource{url: repoURL, branch: branch}
+}
 
 // logWriter implements io.Writer to redirect git progress to slog.
 type logWriter struct{}
@@ -41,13 +61,39 @@ type RepoInfo struct {
 	CommitDate    string // Formatted date string
 }
 
+// githubRepoPathFromRemote returns owner/repo for a GitHub remote URL, or "" if unrecognized.
+func githubRepoPathFromRemote(remote string) string {
+	if remote == "" || !strings.Contains(remote, "github.com") {
+		return ""
+	}
+	remote = strings.TrimSuffix(remote, ".git")
+	switch {
+	case strings.HasPrefix(remote, "https://github.com/"):
+		return strings.TrimPrefix(remote, "https://github.com/")
+	case strings.HasPrefix(remote, "http://github.com/"):
+		return strings.TrimPrefix(remote, "http://github.com/")
+	case strings.HasPrefix(remote, "git@github.com:"):
+		return strings.TrimPrefix(remote, "git@github.com:")
+	case strings.HasPrefix(remote, "ssh://git@github.com/"):
+		return strings.TrimPrefix(remote, "ssh://git@github.com/")
+	default:
+		return ""
+	}
+}
+
 // GetRepoInfo retrieves detailed information about a local Git repository.
 func GetRepoInfo(path string, remoteURL string) (*RepoInfo, error) {
+	displayURL := parseRepoSource(remoteURL).url
+
 	r, err := git.PlainOpen(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open repo at %s: %w", path, err)
 	}
 	defer func() { _ = r.Close() }()
+
+	if rem, err := r.Remote("origin"); err == nil && len(rem.Config().URLs) > 0 {
+		displayURL = rem.Config().URLs[0]
+	}
 
 	headRef, err := r.Head()
 	if err != nil {
@@ -75,17 +121,13 @@ func GetRepoInfo(path string, remoteURL string) (*RepoInfo, error) {
 		}
 	}
 
-	// Try to determine a GitHub commit URL
 	commitURL := ""
-	if remoteURL != "" && strings.Contains(remoteURL, "github.com") {
-		// Assuming GitHub URL format
-		repoPath := strings.TrimPrefix(remoteURL, "https://github.com/")
-		repoPath = strings.TrimSuffix(repoPath, ".git")
+	if repoPath := githubRepoPathFromRemote(displayURL); repoPath != "" {
 		commitURL = fmt.Sprintf("https://github.com/%s/commit/%s", repoPath, commit.Hash.String())
 	}
 
 	return &RepoInfo{
-		URL:           remoteURL,
+		URL:           displayURL,
 		Branch:        branchName,
 		CommitHash:    commit.Hash.String(),
 		CommitURL:     commitURL,
@@ -100,23 +142,13 @@ func GetRepoInfo(path string, remoteURL string) (*RepoInfo, error) {
 func EnsureRepo(path string, repoURL string, token string, update bool, maxSize int64) error {
 	slog.Info("Checking git repo", "path", path, "url", repoURL)
 
-	var clientOpts []client.Option
+	clientOpts := clientOptions(repoURL, token)
 
-	u, err := url.Parse(repoURL)
-	if err == nil && u.User == nil {
-		if token != "" && (u.Scheme == "http" || u.Scheme == "https") && u.Host == "github.com" {
-			clientOpts = append(clientOpts, client.WithHTTPAuth(&http.BasicAuth{
-				Username: token,
-				Password: "", // For GitHub PATs, the password can be empty.
-			}))
-		}
-	} else if err != nil {
-		slog.Warn("Failed to parse repo URL", "url", repoURL, "error", err)
-	}
+	repoSrc := parseRepoSource(repoURL)
 
 	// Check if path exists
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return cloneRepo(path, repoURL, clientOpts)
+		return cloneRepo(path, repoSrc, clientOpts)
 	}
 
 	// Repo exists, open it
@@ -135,24 +167,23 @@ func EnsureRepo(path string, repoURL string, token string, update bool, maxSize 
 	}
 	defer func() { _ = r.Close() }()
 
-	// Check remote URL
+	// Check remote URL and branch
+	reason := ""
 	rem, err := r.Remote("origin")
-	if err != nil || len(rem.Config().URLs) == 0 || rem.Config().URLs[0] != repoURL {
-		reason := "remote URL mismatch"
-		if err != nil {
-			reason = fmt.Sprintf("error getting remote: %v", err)
-		} else if len(rem.Config().URLs) == 0 {
-			reason = "no remote URLs"
-		}
-
+	switch {
+	case err != nil:
+		reason = fmt.Sprintf("error getting remote: %v", err)
+	case len(rem.Config().URLs) == 0:
+		reason = "no remote URLs"
+	case rem.Config().URLs[0] != repoSrc.url:
+		reason = "remote URL mismatch"
+	case recordedBranch(r) != repoSrc.branch:
+		reason = "branch mismatch"
+	}
+	if reason != "" {
 		slog.Warn("Repo validation failed, re-cloning", "reason", reason, "new", repoURL)
-		// Remove and re-clone
 		_ = r.Close()
-		if err := os.RemoveAll(path); err != nil {
-			return fmt.Errorf("failed to remove old repo: %w", err)
-		}
-
-		return EnsureRepo(path, repoURL, token, update, maxSize)
+		return recloneRepo(path, repoSrc, clientOpts)
 	}
 
 	if !update {
@@ -172,7 +203,7 @@ func EnsureRepo(path string, repoURL string, token string, update bool, maxSize 
 		} else if size > maxSize {
 			slog.Info("Repo too large, re-cloning", "size", size, "limit", maxSize)
 			_ = r.Close()
-			return recloneRepo(path, repoURL, clientOpts)
+			return recloneRepo(path, repoSrc, clientOpts)
 		}
 	}
 
@@ -253,6 +284,66 @@ func EnsureRepo(path string, repoURL string, token string, update bool, maxSize 
 	return nil
 }
 
+// clientOptions returns the transport options for repoURL: GitHub token
+// authentication when a token is set and the URL has no credentials of its own.
+func clientOptions(repoURL string, token string) []client.Option {
+	var clientOpts []client.Option
+
+	u, err := url.Parse(repoURL)
+	if err == nil && u.User == nil {
+		if token != "" && (u.Scheme == "http" || u.Scheme == "https") && u.Host == "github.com" {
+			clientOpts = append(clientOpts, client.WithHTTPAuth(&http.BasicAuth{
+				Username: token,
+				Password: "", // For GitHub PATs, the password can be empty.
+			}))
+		}
+	} else if err != nil {
+		slog.Warn("Failed to parse repo URL", "url", repoURL, "error", err)
+	}
+	return clientOpts
+}
+
+// IsUpToDate reports whether the clone at path already has the latest commit
+// of its branch on the remote. It only lists the remote's refs, which is far
+// cheaper than a fetch and transfers no objects, so callers can poll often
+// and skip EnsureRepo when nothing has changed.
+//
+// It returns false, without an error, whenever EnsureRepo would have work to
+// do anyway: no clone yet, a different remote URL or branch, or a detached
+// HEAD.
+func IsUpToDate(path string, repoURL string, token string) (bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		return false, nil
+	}
+	r, err := git.PlainOpen(path)
+	if err != nil {
+		return false, nil
+	}
+	defer func() { _ = r.Close() }()
+
+	repoSrc := parseRepoSource(repoURL)
+	rem, err := r.Remote("origin")
+	if err != nil || len(rem.Config().URLs) == 0 || rem.Config().URLs[0] != repoSrc.url || recordedBranch(r) != repoSrc.branch {
+		return false, nil
+	}
+
+	head, err := r.Head()
+	if err != nil || !head.Name().IsBranch() {
+		return false, nil
+	}
+
+	refs, err := rem.List(&git.ListOptions{ClientOptions: clientOptions(repoURL, token), Timeout: 30})
+	if err != nil {
+		return false, fmt.Errorf("failed to list remote refs: %w", err)
+	}
+	for _, ref := range refs {
+		if ref.Name() == head.Name() {
+			return ref.Hash() == head.Hash(), nil
+		}
+	}
+	return false, nil
+}
+
 // dirSize returns the total size in bytes of all regular files under path.
 func dirSize(path string) (int64, error) {
 	var size int64
@@ -268,27 +359,59 @@ func dirSize(path string) (int64, error) {
 	return size, err
 }
 
-// cloneRepo performs a shallow, single-branch, tag-less clone of repoURL into path.
-func cloneRepo(path string, repoURL string, clientOpts []client.Option) error {
-	slog.Info("Cloning repo", "url", repoURL)
-	r, err := git.PlainClone(path, &git.CloneOptions{
-		URL:           repoURL,
+// recordedBranch returns the branch suffix recorded by cloneRepo; "" for a
+// default-branch clone or an unreadable config.
+func recordedBranch(r *git.Repository) string {
+	cfg, err := r.Config()
+	if err != nil {
+		slog.Warn("Failed to read repo config", "error", err)
+		return ""
+	}
+	return cfg.Raw.Section(recordedBranchSection).Option(recordedBranchKey)
+}
+
+// recordBranch stores branch in r's config for recordedBranch to read back.
+func recordBranch(r *git.Repository, branch string) error {
+	cfg, err := r.Config()
+	if err != nil {
+		return fmt.Errorf("failed to read cloned repo config: %w", err)
+	}
+	cfg.Raw.Section(recordedBranchSection).SetOption(recordedBranchKey, branch)
+	if err := r.SetConfig(cfg); err != nil {
+		return fmt.Errorf("failed to record cloned branch: %w", err)
+	}
+	return nil
+}
+
+// cloneRepo performs a shallow, single-branch, tag-less clone of src into path.
+func cloneRepo(path string, src repoSource, clientOpts []client.Option) error {
+	slog.Info("Cloning repo", "url", src.url, "branch", src.branch)
+	opts := &git.CloneOptions{
+		URL:           src.url,
 		Progress:      &logWriter{},
 		Depth:         1,
 		SingleBranch:  true,
 		Tags:          git.NoTags,
 		ClientOptions: clientOpts,
-	})
-	if err == nil {
-		_ = r.Close()
 	}
-	return err
+	if src.branch != "" {
+		opts.ReferenceName = plumbing.NewBranchReferenceName(src.branch)
+	}
+	r, err := git.PlainClone(path, opts)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	if src.branch == "" {
+		return nil
+	}
+	return recordBranch(r, src.branch)
 }
 
-// recloneRepo re-clones repoURL into path atomically: the new clone is written
+// recloneRepo re-clones src into path atomically: the new clone is written
 // to a temporary directory in the same parent and moved into place only after
 // it succeeds, so a failed re-clone leaves the existing repository intact.
-func recloneRepo(path string, repoURL string, clientOpts []client.Option) error {
+func recloneRepo(path string, src repoSource, clientOpts []client.Option) error {
 	tmp, err := os.MkdirTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-")
 	if err != nil {
 		return fmt.Errorf("failed to create temp dir for re-clone: %w", err)
@@ -298,14 +421,55 @@ func recloneRepo(path string, repoURL string, clientOpts []client.Option) error 
 	if err := os.RemoveAll(tmp); err != nil {
 		return fmt.Errorf("failed to prepare temp dir for re-clone: %w", err)
 	}
-	if err := cloneRepo(tmp, repoURL, clientOpts); err != nil {
+	if err := cloneRepo(tmp, src, clientOpts); err != nil {
 		return fmt.Errorf("failed to re-clone repo: %w", err)
 	}
-	if err := os.RemoveAll(path); err != nil {
-		return fmt.Errorf("failed to remove oversized repo: %w", err)
+	return replaceRepoDir(tmp, path)
+}
+
+// replaceRepoDir replaces dst with src. dst is moved aside first and restored
+// if the move fails, so a failed replacement leaves dst in place.
+func replaceRepoDir(src, dst string) error {
+	// MkdirTemp only reserves a unique name next to dst
+	backup, err := os.MkdirTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".old-")
+	if err != nil {
+		return fmt.Errorf("failed to create backup dir: %w", err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("failed to move re-cloned repo into place: %w", err)
+	if err := os.Remove(backup); err != nil {
+		return fmt.Errorf("failed to prepare backup dir: %w", err)
+	}
+	if err := os.Rename(dst, backup); err != nil {
+		return fmt.Errorf("failed to move old repo aside: %w", err)
+	}
+	if err := os.Rename(src, dst); err != nil {
+		moveErr := fmt.Errorf("failed to move re-cloned repo into place: %w", err)
+		if restoreErr := os.Rename(backup, dst); restoreErr != nil {
+			// Keep backup: it is now the only copy of the old repo
+			return errors.Join(moveErr, fmt.Errorf("failed to restore old repo from %s: %w", backup, restoreErr))
+		}
+		return moveErr
+	}
+	if err := os.RemoveAll(backup); err != nil {
+		slog.Warn("Failed to remove old repo backup", "path", backup, "error", err)
 	}
 	return nil
+}
+
+// HeadCommit returns the hash and committer time of the repository's HEAD.
+func HeadCommit(path string) (string, time.Time, error) {
+	r, err := git.PlainOpen(path)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("failed to open repo at %s: %w", path, err)
+	}
+	defer func() { _ = r.Close() }()
+
+	headRef, err := r.Head()
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("failed to get HEAD reference: %w", err)
+	}
+	commit, err := r.CommitObject(headRef.Hash())
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("failed to get commit object: %w", err)
+	}
+	return commit.Hash.String(), commit.Committer.When, nil
 }

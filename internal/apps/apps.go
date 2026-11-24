@@ -1,8 +1,11 @@
 package apps
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -29,12 +32,14 @@ type Manifest struct {
 	Tags                []string `yaml:"tags"`
 	Published           string   `yaml:"published"`
 	Updated             string   `yaml:"updated"`
+	Provider            string   `yaml:"provider"`
 }
 
 type AppMetadata struct {
 	Manifest
 
 	// Fields populated by logic
+	InstallCount  *int64 // nil when no count is known
 	Path          string
 	IsInstalled   bool
 	Date          string
@@ -53,19 +58,22 @@ func ListSystemApps(dataDir string) ([]AppMetadata, error) {
 		return nil, err
 	}
 
+	if len(apps) == 0 {
+		return apps, nil
+	}
+
+	appsRoot, err := os.OpenRoot(filepath.Join(dataDir, "system-apps", "apps"))
+	if err != nil {
+		return nil, fmt.Errorf("failed to open system apps dir: %w", err)
+	}
+	defer func() { _ = appsRoot.Close() }()
+
 	// Now, for each app, try to read from its manifest.yaml (overrides or supplements)
 	for i := range apps {
 		dirName := apps[i].ID // Capture directory name (initially set to ID)
 		appDir := filepath.Join(dataDir, "system-apps", "apps", dirName)
-		manifestPath := filepath.Join(appDir, "manifest.yaml")
 
-		if manifestData, err := os.ReadFile(manifestPath); err == nil {
-			if err := yaml.Unmarshal(manifestData, &apps[i].Manifest); err != nil {
-				slog.Warn("Failed to parse manifest.yaml", "appID", apps[i].ID, "error", err)
-			}
-		} else {
-			slog.Debug("manifest.yaml not found for app", "appID", apps[i].ID, "error", err)
-		}
+		loadManifest(appsRoot, path.Join(dirName, "manifest.yaml"), &apps[i].Manifest)
 
 		// Finalize paths and defaults
 		if apps[i].ID == "" {
@@ -142,6 +150,27 @@ func ListSystemApps(dataDir string) ([]AppMetadata, error) {
 	return apps, nil
 }
 
+// loadManifest reads the manifest at name within root into m. Keys present in the file
+// override m's fields; absent keys leave them untouched, so callers can set
+// defaults first. A missing or invalid manifest leaves m unchanged.
+func loadManifest(root *os.Root, name string, m *Manifest) {
+	path := filepath.Join(root.Name(), name)
+	manifestData, err := root.ReadFile(name)
+	if err != nil {
+		slog.Debug("manifest.yaml not found for app", "path", path, "error", err)
+		return
+	}
+	// Validate into a scratch value first so a bad file can't half-apply to m.
+	var parsed Manifest
+	if err := yaml.Unmarshal(manifestData, &parsed); err != nil {
+		slog.Warn("Failed to parse manifest.yaml", "path", path, "error", err)
+		return
+	}
+	if err := yaml.Unmarshal(manifestData, m); err != nil {
+		slog.Warn("Failed to parse manifest.yaml", "path", path, "error", err)
+	}
+}
+
 func scanSystemApps(dataDir string) ([]AppMetadata, error) {
 	appsDir := filepath.Join(dataDir, "system-apps", "apps")
 	var apps []AppMetadata
@@ -192,86 +221,129 @@ func ListUserApps(dataDir, username string) []AppMetadata {
 }
 
 func scanUserAppsDir(dataDir, username, subDir, defaultSummary string) ([]AppMetadata, error) {
-	userAppsDir := filepath.Join(dataDir, "users", username, subDir)
-	var apps []AppMetadata
-
-	entries, err := os.ReadDir(userAppsDir)
-	if os.IsNotExist(err) {
-		return apps, nil
+	// Walk the user's directory through os.Root so symlinks in a user's git repo
+	// can't lead into other users' files.
+	usersRoot, err := os.OpenRoot(filepath.Join(dataDir, "users"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to open users directory: %w", err)
+	}
+	defer func() { _ = usersRoot.Close() }()
+
+	userRoot, err := usersRoot.OpenRoot(username)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to open user directory: %w", err)
+	}
+	defer func() { _ = userRoot.Close() }()
+
+	appsRoot, err := userRoot.OpenRoot(subDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to open user apps directory %s: %w", subDir, err)
+	}
+	defer func() { _ = appsRoot.Close() }()
+
+	entries, err := fs.ReadDir(appsRoot.FS(), ".")
 	if err != nil {
 		return nil, fmt.Errorf("failed to read user apps directory %s: %w", subDir, err)
 	}
 
+	var apps []AppMetadata
 	for _, entry := range entries {
-		if entry.IsDir() {
-			appName := entry.Name()
-			appDir := filepath.Join(userAppsDir, appName)
-
-			// Default AppMetadata for user app
-			userApp := AppMetadata{
-				ID:          appName,
-				Name:        appName,
-				PackageName: appName,
-				Author:      username,
-				Summary:     defaultSummary,
-			}
-
-			// List contents of this app directory
-			files, err := os.ReadDir(appDir)
-			if err != nil {
-				slog.Warn("Failed to read user app directory", "path", appDir, "error", err)
-				continue // Skip to next app directory
-			}
-			var starFile string
-			var webpFile string
-			for _, f := range files {
-				if filepath.Ext(f.Name()) == ".star" {
-					starFile = f.Name()
-					break
-				}
-				// Also check for a webp file with the same name as the app
-				if f.Name() == appName+".webp" {
-					webpFile = f.Name()
-				}
-			}
-
-			if starFile != "" {
-				userApp.FileName = starFile
-				userApp.Path = filepath.Join("users", username, subDir, appName, starFile)
-
-				// Infer Preview/Preview2x from convention if files exist
-				baseFileName := strings.TrimSuffix(starFile, ".star")
-				previewWebP := baseFileName + ".webp"
-				preview2xWebP := baseFileName + "@2x.webp"
-
-				if _, err := os.Stat(filepath.Join(appDir, previewWebP)); err == nil {
-					userApp.Preview = previewWebP
-				}
-				if _, err := os.Stat(filepath.Join(appDir, preview2xWebP)); err == nil {
-					userApp.Preview2x = preview2xWebP
-				}
-
-				// Use file mod time as date
-				if info, err := os.Stat(filepath.Join(appDir, starFile)); err == nil {
-					userApp.Date = info.ModTime().Format("2006-01-02 15:04")
-				}
-
-				apps = append(apps, userApp)
-			} else if webpFile != "" {
-				// No .star file, but we have a .webp file matching the app name
-				userApp.FileName = webpFile
-				userApp.Path = filepath.Join("users", username, subDir, appName, webpFile)
-				userApp.Preview = webpFile
-
-				// Use file mod time as date
-				if info, err := os.Stat(filepath.Join(appDir, webpFile)); err == nil {
-					userApp.Date = info.ModTime().Format("2006-01-02 15:04")
-				}
-				apps = append(apps, userApp)
-			}
+		if !entry.IsDir() {
+			continue
+		}
+		if userApp, ok := scanUserApp(appsRoot, entry.Name(), username, subDir, defaultSummary); ok {
+			apps = append(apps, userApp)
 		}
 	}
 
 	return apps, nil
+}
+
+func scanUserApp(appsRoot *os.Root, appName, username, subDir, defaultSummary string) (AppMetadata, bool) {
+	appRoot, err := appsRoot.OpenRoot(appName)
+	if err != nil {
+		slog.Warn("Failed to open user app directory", "app", appName, "error", err)
+		return AppMetadata{}, false
+	}
+	defer func() { _ = appRoot.Close() }()
+
+	// Default AppMetadata for user app
+	userApp := AppMetadata{
+		ID:          appName,
+		Name:        appName,
+		PackageName: appName,
+		Author:      username,
+		Summary:     defaultSummary,
+	}
+
+	// List contents of this app directory
+	files, err := fs.ReadDir(appRoot.FS(), ".")
+	if err != nil {
+		slog.Warn("Failed to read user app directory", "app", appName, "error", err)
+		return AppMetadata{}, false
+	}
+	// Pick up category, tags, broken flag, etc. from an optional
+	// manifest. The identity fields stay tied to the directory: the
+	// add/delete/preview routes address user apps by directory name.
+	loadManifest(appRoot, "manifest.yaml", &userApp.Manifest)
+	userApp.ID = appName
+	userApp.PackageName = appName
+	if userApp.Name == "" {
+		userApp.Name = appName
+	}
+
+	var starFile string
+	var webpFile string
+	for _, f := range files {
+		if filepath.Ext(f.Name()) == ".star" {
+			starFile = f.Name()
+			break
+		}
+		// Also check for a webp file with the same name as the app
+		if f.Name() == appName+".webp" {
+			webpFile = f.Name()
+		}
+	}
+
+	switch {
+	case starFile != "":
+		userApp.FileName = starFile
+		userApp.Path = filepath.Join("users", username, subDir, appName, starFile)
+
+		// Infer Preview/Preview2x from convention if files exist
+		baseFileName := strings.TrimSuffix(starFile, ".star")
+		previewWebP := baseFileName + ".webp"
+		preview2xWebP := baseFileName + "@2x.webp"
+
+		if _, err := appRoot.Stat(previewWebP); err == nil {
+			userApp.Preview = previewWebP
+		}
+		if _, err := appRoot.Stat(preview2xWebP); err == nil {
+			userApp.Preview2x = preview2xWebP
+		}
+	case webpFile != "":
+		// No .star file, but we have a .webp file matching the app name
+		userApp.FileName = webpFile
+		userApp.Path = filepath.Join("users", username, subDir, appName, webpFile)
+		userApp.Preview = webpFile
+	default:
+		return AppMetadata{}, false
+	}
+
+	// Prefer the manifest's updated date, falling back to file mod time
+	if userApp.Updated != "" {
+		userApp.Date = userApp.Updated
+	} else if info, err := appRoot.Stat(userApp.FileName); err == nil {
+		userApp.Date = info.ModTime().Format("2006-01-02 15:04")
+	}
+	return userApp, true
 }

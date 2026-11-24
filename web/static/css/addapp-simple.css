@@ -101,6 +101,32 @@
   font-weight: 500;
 }
 
+/* Padded, theme-aware chevron for filter selects. Icon: Heroicons chevron-down (MIT). */
+.select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.content .select-wrap select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.5rem;
+  cursor: pointer;
+}
+
+.select-wrap::after {
+  content: "";
+  position: absolute;
+  right: 0.85rem;
+  width: 1rem;
+  height: 1rem;
+  pointer-events: none;
+  background-color: var(--muted-text);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M4.22 6.22a.75.75 0 0 1 1.06 0L8 8.94l2.72-2.72a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L4.22 7.28a.75.75 0 0 1 0-1.06Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M4.22 6.22a.75.75 0 0 1 1.06 0L8 8.94l2.72-2.72a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L4.22 7.28a.75.75 0 0 1 0-1.06Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
 .control-checkbox,
 .filter-checkbox {
   margin: 0 !important;
@@ -164,6 +190,25 @@
   color: var(--muted-text);
 }
 
+/* Install count with download icon. */
+.app-item-installs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-text);
+}
+
+.app-item-installs svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
 .app-item-muted {
   opacity: 0.55;
 }
@@ -203,6 +248,31 @@
 
 .lazy-image.loaded {
   opacity: 1;
+}
+
+.app-catalog-info-btn {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 11;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  border: 1px solid var(--input-border);
+  background: color-mix(in srgb, var(--surface-bg) 90%, var(--page-text) 10%);
+  color: var(--muted-text);
+  text-decoration: none;
+  font-size: 0.95rem;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.app-catalog-info-btn:hover {
+  color: var(--primary-color);
+  border-color: color-mix(in srgb, var(--primary-color) 35%, var(--input-border));
+  background: color-mix(in srgb, var(--surface-bg) 84%, var(--primary-color) 16%);
 }
 
 .installed-badge,
@@ -246,9 +316,7 @@
   color: var(--danger-text);
 }
 
-.delete-upload-btn,
-.mark-broken-btn,
-.unmark-broken-btn {
+.delete-upload-btn {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
@@ -269,11 +337,6 @@
 .delete-upload-btn {
   color: var(--danger-text);
   border-color: color-mix(in srgb, var(--input-border) 70%, #c63c37 30%);
-}
-
-.mark-broken-btn,
-.unmark-broken-btn {
-  border: 1px solid var(--input-border);
 }
 
 @media screen and (max-width: 768px) {

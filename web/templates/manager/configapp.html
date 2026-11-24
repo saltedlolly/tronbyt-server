@@ -53,7 +53,7 @@
 <!-- App Preview -->
 <div class="app-img">
     <img id="previewImage"
-         src="/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}/preview"
+         src="/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}/preview?t={{ if .App.LastRender.IsZero }}0{{ else }}{{ .App.LastRender.UnixNano }}{{ end }}"
          alt="{{ t .Localizer "Preview" }}"
          width="128"
          height="64">
@@ -65,12 +65,33 @@
         {{ t .Localizer "Auto Render Preview" }}
     </label>
 </div>
-{{ if .AppMetadata }}
+{{ if or .AppMetadata .AppCatalogURL }}
 <div class="app-metadata">
-    {{ if .AppMetadata.Summary }}
-    <p class="app-summary">{{ .AppMetadata.Summary }}</p>
+    {{ if and .AppMetadata .AppMetadata.Summary }}
+    <p class="app-summary">
+        {{ .AppMetadata.Summary }} {{ t .Localizer "by" }} <a href="https://github.com/{{ .AppMetadata.Author }}">{{ .AppMetadata.Author }}</a>{{ if .AppCatalogURL }}
+        <span class="app-info-wrap">
+            <a href="{{ .AppCatalogURL }}"
+               target="_blank"
+               rel="noopener noreferrer"
+               class="app-info-link"
+               title="{{ t .Localizer "View app info" }}">
+                <i class="fa-solid fa-circle-info" aria-hidden="true"></i> {{ t .Localizer "App info" }}
+            </a>
+        </span>{{ end }}
+    </p>
+    {{ else if .AppCatalogURL }}
+    <p class="app-summary">
+        <a href="{{ .AppCatalogURL }}"
+           target="_blank"
+           rel="noopener noreferrer"
+           class="app-info-link"
+           title="{{ t .Localizer "View app info" }}">
+            <i class="fa-solid fa-circle-info" aria-hidden="true"></i> {{ t .Localizer "App info" }}
+        </a>
+    </p>
     {{ end }}
-    {{ if .AppMetadata.Desc }}
+    {{ if and .AppMetadata .AppMetadata.Desc }}
     <div class="app-desc">{{ .AppMetadata.Desc }}</div>
     {{ end }}
 </div>
@@ -83,13 +104,24 @@
                 flex-wrap:wrap;
                 gap:10px">
         <h2>{{ t .Localizer "App Configuration" }}</h2>
-        <button type="button"
-                class="w3-button w3-blue w3-round"
-                id="refreshSchemaButton"
-                title="{{ t .Localizer "Reload dropdown options from their source. Use this if an app's options are fetched online and you've updated them." }}">
-            <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
-            <span class="button-label">{{ t .Localizer "Refresh options" }}</span>
-        </button>
+        <div style="display:flex; align-items:center; gap:8px;">
+            {{ if .ExternalAppURL }}
+            <a href="{{ .ExternalAppURL }}"
+               target="_blank"
+               rel="noopener noreferrer"
+               class="w3-button w3-round w3-light-gray"
+               title="Open native settings in provider hub">
+                <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> {{ .ExternalProviderName }} Hub
+            </a>
+            {{ end }}
+            <button type="button"
+                    class="w3-button w3-blue w3-round"
+                    id="refreshSchemaButton"
+                    title="{{ t .Localizer "Reload dropdown options from their source. Use this if an app's options are fetched online and you've updated them." }}">
+                <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
+                <span class="button-label">{{ t .Localizer "Refresh options" }}</span>
+            </button>
+        </div>
     </div>
     <table id="schemaConfigContainer"
            class="form-table"
@@ -153,6 +185,21 @@
             <td>
                 <label for="uinterval">{{ t .Localizer "Render Interval Minutes" }}</label>
                 <small>{{ t .Localizer "Update every X minutes" }}{{ if .AppMetadata }} ({{ t .Localizer "recommended" }}: {{ .AppMetadata.RecommendedInterval }}){{ end }}</small>
+                <small>{{ t .Localizer "Use 0 to re-render every rotation." }}</small>
+                <details class="field-info">
+                    <summary>
+                        <i class="fa-solid fa-circle-info" aria-hidden="true"></i> {{ t .Localizer "Why isn't my app updating?" }}
+                    </summary>
+                    <div class="field-info-body">
+                        <p>{{ t .Localizer "Re-rendering is not the same as fetching new data." }}</p>
+                        <ul>
+                            <li>{{ t .Localizer "0 re-renders the app every time it comes up in rotation." }}</li>
+                            <li>
+                                {{ t .Localizer "Many apps cache the data they fetch from the web for a set time (TTL) chosen by the app's author. Until that cache expires, each re-render might show the same data, even at 0." }}
+                            </li>
+                        </ul>
+                    </div>
+                </details>
             </td>
             <td>
                 <input type="number"
@@ -242,6 +289,128 @@
                        data-default="{{ .App.Notes }}">
             </td>
         </tr>
+        <!-- Notification Sound -->
+        {{ $audioCap := .Device.GetAudioCapability }}
+        {{ if ne $audioCap "none" }}
+        <tr>
+            <td>
+                <label for="notification_sound_select">{{ t .Localizer "Notification Sound" }}</label>
+                <small>{{ t .Localizer "Play a sound when this app renders" }}</small>
+            </td>
+            <td>
+                {{ $currentSound := "" }}
+                {{ if .App.NotificationSound }}
+                {{ $currentSound = deref .App.NotificationSound }}
+                {{ end }}
+                {{ $isCustomURL := false }}
+                {{ if and (ne $currentSound "") (not (hasPrefix $currentSound "default:")) (not (hasPrefix $currentSound "custom:")) (not (hasPrefix $currentSound "app:")) }}
+                {{ $isCustomURL = true }}
+                {{ end }}
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+                    <select name="notification_sound_select"
+                            id="notification_sound_select"
+                            class="form-control"
+                            style="flex: 1;
+                                   min-width: 180px"
+                            onchange="handleNotificationSoundChange()">
+                        <option value="none"
+                                {{ if or (eq $currentSound "") (eq $currentSound "none") }}selected{{ end }}>
+                            {{ t .Localizer "None (Disabled)" }}
+                        </option>
+                        <optgroup label="{{ t .Localizer "Default Sounds" }}">
+                            {{ range .DefaultSounds }}
+                            <option value="{{ .ID }}"
+                                    data-url="{{ .URL }}"
+                                    data-tone="{{ .Tone }}"
+                                    {{ if or (eq $currentSound .ID) (eq $currentSound .Name) (eq $currentSound (trimPrefix "default:" .ID)) }}selected{{ end }}>
+                                {{ .Name }}
+                            </option>
+                            {{ end }}
+                        </optgroup>
+                        {{ if .AppSounds }}
+                        <optgroup label="{{ t .Localizer "App Sounds" }}">
+                            {{ range .AppSounds }}
+                            <option value="{{ .ID }}"
+                                    data-url="{{ .URL }}"
+                                    data-tone="{{ .Tone }}"
+                                    {{ if or (eq $currentSound .ID) (eq $currentSound .Name) (eq $currentSound (print "app:" .Name)) (hasSuffix $currentSound (print ":" .Name)) }}selected{{ end }}>
+                                {{ .Name }}
+                            </option>
+                            {{ end }}
+                        </optgroup>
+                        {{ end }}
+                        {{ if eq $audioCap "full" }}
+                        {{ if .CustomSounds }}
+                        <optgroup label="{{ t .Localizer "Custom Sounds" }}">
+                            {{ range .CustomSounds }}
+                            <option value="{{ .ID }}"
+                                    data-url="{{ .URL }}"
+                                    {{ if or (eq $currentSound .ID) (eq $currentSound .Name) }}selected{{ end }}>
+                                {{ .Name }}
+                            </option>
+                            {{ end }}
+                        </optgroup>
+                        {{ end }}
+                        <option value="custom_url" {{ if $isCustomURL }}selected{{ end }}>{{ t .Localizer "Custom URL..." }}</option>
+                        {{ end }}
+                    </select>
+                    <button type="button"
+                            class="w3-button w3-light-gray w3-round"
+                            id="testSoundBtn"
+                            onclick="testNotificationSound()"
+                            title="{{ t .Localizer "Preview sound" }}"
+                            style="white-space: nowrap">
+                        <i class="fa-solid fa-volume-high" aria-hidden="true"></i> {{ t .Localizer "Test Sound" }}
+                    </button>
+                </div>
+                <div id="notification_sound_url_container"
+                     style="margin-top: 8px;
+                            {{ if not $isCustomURL }}display: none;
+                            {{ end }}">
+                    <input type="url"
+                           id="notification_sound_url"
+                           name="notification_sound_url"
+                           class="form-control"
+                           placeholder="https://example.com/sound.mp3"
+                           value="{{ if $isCustomURL }}{{ $currentSound }}{{ end }}" />
+                    <small class="settings-help">{{ t .Localizer "Direct URL to audio file (.mp3 or .wav)" }}</small>
+                </div>
+                {{ if eq $audioCap "piezo" }}
+                <p class="settings-help" style="margin-top: 6px;">
+                    <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+                    {{ t .Localizer "Piezo buzzers play tone sequences for built-in and app sounds. Custom uploaded files and external URLs require a device with full speaker support." }}
+                </p>
+                {{ end }}
+            </td>
+        </tr>
+        <!-- Notification Sound Trigger -->
+        <tr id="notification_sound_trigger_row"
+            {{ if or (eq $currentSound "") (eq $currentSound "none") }}style="display: none;"
+            {{ end }}>
+            <td>
+                <label for="notification_sound_trigger">{{ t .Localizer "Sound Trigger" }}</label>
+                <small>{{ t .Localizer "When to play the notification sound" }}</small>
+            </td>
+            <td>
+                <select name="notification_sound_trigger"
+                        id="notification_sound_trigger"
+                        class="form-control">
+                    <option value="every_display"
+                            {{ if and (ne .App.NotificationSoundTrigger "on_change") (ne .App.NotificationSoundTrigger "app_request") }}selected{{ end }}>
+                        {{ t .Localizer "Every time app is displayed" }}
+                    </option>
+                    <option value="on_change"
+                            {{ if eq .App.NotificationSoundTrigger "on_change" }}selected{{ end }}>
+                        {{ t .Localizer "Only when display content changes" }}
+                    </option>
+                    <option value="app_request"
+                            {{ if eq .App.NotificationSoundTrigger "app_request" }}selected{{ end }}>
+                        {{ t .Localizer "When the app asks (e.g. a goal is scored)" }}
+                    </option>
+                </select>
+            </td>
+        </tr>
+        {{ end }}
     </table>
     <hr>
     <!-- Schedule Section -->
@@ -636,12 +805,14 @@
         <button type="button" class="w3-button w3-red w3-round" id="cancelButton">
             <i class="fa-solid fa-circle-xmark"></i> {{ t .Localizer "Cancel" }}
         </button>
+        {{ if not .DeleteOnCancel }}
         <button type="button"
                 class="w3-button w3-red w3-round"
                 id="deleteButton"
-                onclick="if(confirm('{{ t .Localizer "Delete App?" }}')) deleteApp('{{ .Device.ID }}', '{{ .App.Iname }}', true)">
+                onclick="if(confirm('{{ t .Localizer "Delete App?" }}')) deleteAppFromConfig('{{ .Device.ID }}', '{{ .App.Iname }}')">
             <i class="fa-solid fa-trash"></i> {{ t .Localizer "Delete" }}
         </button>
+        {{ end }}
     </div>
 </form>
 <input type="file"
@@ -670,7 +841,7 @@
   -H "Authorization: Bearer {{ .Device.APIKey }}" \
   -H "Content-Type: application/json" \
   -d '{"enabled": true}' \
-  /v0/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}</pre>
+  {{ .APIBaseURL }}/v0/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}</pre>
             </div>
             <!-- Disable App -->
             <div style="margin-bottom: 20px;">
@@ -679,7 +850,7 @@
   -H "Authorization: Bearer {{ .Device.APIKey }}" \
   -H "Content-Type: application/json" \
   -d '{"enabled": false}' \
-  /v0/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}</pre>
+  {{ .APIBaseURL }}/v0/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}</pre>
             </div>
             <!-- Pin App -->
             <div style="margin-bottom: 20px;">
@@ -688,7 +859,7 @@
   -H "Authorization: Bearer {{ .Device.APIKey }}" \
   -H "Content-Type: application/json" \
   -d '{"pinnedApp": "{{ .App.Iname }}"}' \
-  /v0/devices/{{ .Device.ID }}</pre>
+  {{ .APIBaseURL }}/v0/devices/{{ .Device.ID }}</pre>
             </div>
             <!-- Unpin App -->
             <div style="margin-bottom: 20px;">
@@ -697,7 +868,7 @@
   -H "Authorization: Bearer {{ .Device.APIKey }}" \
   -H "Content-Type: application/json" \
   -d '{"pinnedApp": ""}' \
-  /v0/devices/{{ .Device.ID }}</pre>
+  {{ .APIBaseURL }}/v0/devices/{{ .Device.ID }}</pre>
             </div>
             <!-- Set Schedule -->
             <div style="margin-bottom: 20px;">
@@ -706,7 +877,7 @@
   -H "Authorization: Bearer {{ .Device.APIKey }}" \
   -H "Content-Type: application/json" \
   -d '{"startTime": "09:00", "endTime": "17:00", "days": ["monday","tuesday","wednesday","thursday","friday"]}' \
-  /v0/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}</pre>
+  {{ .APIBaseURL }}/v0/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}</pre>
             </div>
             <!-- Clear Schedule -->
             <div style="margin-bottom: 20px;">
@@ -715,7 +886,7 @@
   -H "Authorization: Bearer {{ .Device.APIKey }}" \
   -H "Content-Type: application/json" \
   -d '{"startTime": "", "endTime": "", "days": []}' \
-  /v0/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}</pre>
+  {{ .APIBaseURL }}/v0/devices/{{ .Device.ID }}/installations/{{ .App.Iname }}</pre>
             </div>
             <small>
                 <strong>{{ t .Localizer "Note:" }}</strong> {{ t .Localizer "Replace YOUR_API_KEY with your device API key if not using the one shown above." }}
@@ -729,6 +900,8 @@
   let schema = {{ .Schema }};
   const config = {{ .AppConfig | json }} || {};
   const deleteOnCancel = {{ .DeleteOnCancel }};
+  // Per OAuth2 field: the server's OAuth clients for it and the connection state
+  const oauthFields = {{ if .OAuthFields }}{{ .OAuthFields }}{{ else }}{}{{ end }};
 
   // Device Location
   const deviceLocation = {{ if .Device.HasLocation }}{{ json .Device.Location }}{{ else }}null{{ end }};
@@ -807,19 +980,21 @@
     const autoRefresh = document.getElementById("autoRefreshPreview");
     if (autoRefresh && !autoRefresh.checked) return;
 
-    // Trigger backend preview (POST to update ephemeral, then GET with config param)
-    previewApp('{{ .Device.ID }}', '{{ .App.Iname }}', config, null, null)
-    .then(() => {
-         // Refresh image with cache busting AND pass current config as query param
-         if(previewImage) {
-             const currentSrc = previewImage.src.split('?')[0];
-             const encodedConfig = encodeURIComponent(JSON.stringify(config));
-             previewImage.src = `${currentSrc}?config=${encodedConfig}&t=${new Date().getTime()}`;
-             // Note: The 'load' event listener below will handle hiding the skeleton
-             // when the new image is actually loaded.
-             previewImage.classList.remove('loaded'); // Reset to show skeleton during load
-         }
-    });
+    // Push the draft to the device too. External provider renders are expensive,
+    // so those apps only push via the Preview button.
+    {{ if not .IsExternalApp }}
+    previewApp('{{ .Device.ID }}', '{{ .App.Iname }}', config);
+    {{ end }}
+
+    // Refresh web preview image with cache busting AND pass current config as query param
+    if(previewImage) {
+        const currentSrc = previewImage.src.split('?')[0];
+        const encodedConfig = encodeURIComponent(JSON.stringify(config));
+        previewImage.src = `${currentSrc}?config=${encodedConfig}&t=${new Date().getTime()}`;
+        // Note: The 'load' event listener below will handle hiding the skeleton
+        // when the new image is actually loaded.
+        previewImage.classList.remove('loaded'); // Reset to show skeleton during load
+    }
   }, 500);
 
   // Centralized config update handler
@@ -850,6 +1025,29 @@
     updateConfigAndPreview();
   }
 
+  // Font Awesome keeps brand icons (github, spotify, ...) in their own font,
+  // so they need fa-brands; the rest come from the solid font. The brand
+  // names are read from brands.min.css, the only stylesheet defining them.
+  let faBrandIcons = null;
+  function fontAwesomeIconClass(name) {
+    const icon = name.replace(/[A-Z]/g, match => `-${match.toLowerCase()}`);
+    if (faBrandIcons === null) {
+      faBrandIcons = new Set();
+      for (const sheet of document.styleSheets) {
+        if (!sheet.href || !sheet.href.endsWith("/brands.min.css")) continue;
+        try {
+          for (const rule of sheet.cssRules) {
+            const m = /^\.fa-([a-z0-9-]+)$/.exec(rule.selectorText || "");
+            if (m) faBrandIcons.add(m[1]);
+          }
+        } catch (e) {
+          // The stylesheet is not readable; fall back to the solid font.
+        }
+      }
+    }
+    return `${faBrandIcons.has(icon) ? "fa-brands" : "fa"} fa-${icon}`;
+  }
+
   function createFormFields(schema, config) {
     const rows = [];
     if (!schema || !schema.schema) return rows;
@@ -867,7 +1065,7 @@
       // Icon handling if available in schema
       if (field.icon) {
           const icon = document.createElement("i");
-          icon.className = `fa fa-${field.icon.replace(/[A-Z]/g, match => `-${match.toLowerCase()}`)}`;
+          icon.className = fontAwesomeIconClass(field.icon);
           label.appendChild(icon);
           label.appendChild(document.createTextNode(" "));
       }
@@ -889,14 +1087,24 @@
         case "text":
           inputElement = document.createElement("input");
           inputElement.type = field.secret ? "password" : "text";
-          inputElement.value = config[field.id] || field.default || "";
+          const textHasVal = config[field.id] !== undefined && config[field.id] !== null && config[field.id] !== "";
+          inputElement.value = textHasVal ? config[field.id] : (field.default || "");
           inputElement.className = "form-control";
+          // Save the default shown in the box, as dropdown and datetime do; otherwise
+          // it's only saved once edited, and the app receives an empty value.
+          if (!textHasVal && field.default !== undefined && field.default !== null) {
+            config[field.id] = field.default;
+          }
           break;
         case "color":
           inputElement = document.createElement("input");
           inputElement.type = "color";
-          inputElement.value = config[field.id] || field.default || "#000000";
+          const colorHasVal = config[field.id] !== undefined && config[field.id] !== null && config[field.id] !== "";
+          inputElement.value = colorHasVal ? config[field.id] : (field.default || "#000000");
           inputElement.className = "form-control form-control-color";
+          if (!colorHasVal && field.default !== undefined && field.default !== null) {
+            config[field.id] = field.default;
+          }
           if (field.palette) {
               const div = createColorPaletteButtons(field, inputElement);
               inputCell.appendChild(div);
@@ -905,8 +1113,8 @@
         case "onoff":
           inputElement = document.createElement("input");
           inputElement.type = "checkbox";
-          const val = config[field.id];
-          const isChecked = val === "true" || val === true || (!val && field.default === "true");
+          const rawOnOff = config[field.id];
+          const isChecked = rawOnOff === "true" || rawOnOff === true || ((rawOnOff === undefined || rawOnOff === null) && (field.default === "true" || field.default === true));
           inputElement.checked = isChecked;
           inputElement.className = "form-control";
           config[field.id] = isChecked ? "true" : "false";
@@ -914,25 +1122,30 @@
         case "datetime":
           inputElement = document.createElement("input");
           inputElement.type = "datetime-local";
-          inputElement.value = (config[field.id] || field.default || "").replace("Z", "");
+          const dateHasVal = config[field.id] !== undefined && config[field.id] !== null && config[field.id] !== "";
+          inputElement.value = (dateHasVal ? String(config[field.id]) : (field.default || "")).replace("Z", "");
           inputElement.className = "form-control";
-          if (!config[field.id] && field.default) {
+          if (!dateHasVal && field.default !== undefined && field.default !== null) {
             config[field.id] = field.default;
           }
           break;
         case "dropdown":
           inputElement = document.createElement("select");
           inputElement.className = "form-control";
+          let dropdownMatched = false;
           if (field.options) {
             field.options.forEach(opt => {
                const o = document.createElement("option");
                o.value = opt.value;
                o.textContent = opt.display;
-               if (config[field.id] === opt.value) o.selected = true;
+               if (config[field.id] !== undefined && config[field.id] !== null && String(config[field.id]) === String(opt.value)) {
+                 o.selected = true;
+                 dropdownMatched = true;
+               }
                inputElement.appendChild(o);
             });
           }
-          if (!config[field.id] && field.default) {
+          if (!dropdownMatched && field.default !== undefined && field.default !== null) {
               inputElement.value = field.default;
               config[field.id] = field.default;
           }
@@ -949,15 +1162,39 @@
         case "typeahead":
           inputElement = createTypeaheadField(field, config);
           break;
+        case "oauth2":
+          inputElement = createOAuth2Field(field);
+          break;
         default:
           inputElement = document.createElement("input");
-          inputElement.value = config[field.id] || "";
+          const defaultHasVal = config[field.id] !== undefined && config[field.id] !== null;
+          inputElement.value = defaultHasVal ? config[field.id] : "";
           inputElement.className = "form-control";
       }
 
       if (inputElement) {
-          inputElement.id = inputId;
-          inputElement.dataset.configId = field.id;
+          // location, locationbased, png and typeahead return a wrapper <div>
+          // whose inner control already carries this field's id and
+          // data-config-id. Setting them on the wrapper as well leaves two
+          // elements answering to the same identity, and both
+          // getElementById() and querySelector() return the first in document
+          // order, which is the wrapper. Its .value is undefined.
+          // Walked rather than matched with an interpolated selector: a field
+          // id may legally contain a quote, which would make the selector
+          // invalid and throw, aborting form creation for the whole app.
+          let inner = null;
+          if (inputElement.querySelectorAll) {
+              for (const candidate of inputElement.querySelectorAll("[data-config-id]")) {
+                  if (candidate.dataset.configId === field.id) {
+                      inner = candidate;
+                      break;
+                  }
+              }
+          }
+          if (!inner) {
+              inputElement.id = inputId;
+              inputElement.dataset.configId = field.id;
+          }
           const eventType = (inputElement.type === 'checkbox' || inputElement.tagName === 'SELECT') ? 'change' : 'input';
 
           if (!inputElement.hasAttribute("data-ignore-config")) {
@@ -1614,6 +1851,111 @@ function createImageUploadField(field, config) {
   return container;
 }
 
+  // OAuth2 fields hold no config value: the server stores the token and hands
+  // the app a fresh access token at render time. The buttons post outside the
+  // config form, since leaving the page to sign in is a full navigation.
+  function createOAuth2Field(field) {
+    const container = document.createElement("div");
+    container.className = "oauth2-field";
+    container.setAttribute("data-ignore-config", "true");
+    const view = oauthFields[field.id];
+
+    const addText = (text, className) => {
+      const p = document.createElement("p");
+      p.textContent = text;
+      if (className) p.className = className;
+      container.appendChild(p);
+      return p;
+    };
+    const addButton = (text, iconClass, className, onClick) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `w3-button w3-round ${className}`;
+      const icon = document.createElement("i");
+      icon.className = iconClass;
+      icon.setAttribute("aria-hidden", "true");
+      button.appendChild(icon);
+      button.appendChild(document.createTextNode(" " + text));
+      button.addEventListener("click", onClick);
+      container.appendChild(button);
+      return button;
+    };
+    const post = (url, params) => {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = url;
+      for (const [name, value] of Object.entries(params || {})) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        form.appendChild(input);
+      }
+      document.body.appendChild(form);
+      form.submit();
+    };
+
+    if (!view || !view.server_managed) {
+      addText("{{ t .Localizer "This app uses Tidbyt's sign-in, which this server does not support." }}", "oauth2-note");
+      return container;
+    }
+    if (view.invalid) {
+      addText("{{ t .Localizer "This app declares invalid OAuth endpoints." }}", "oauth2-note");
+      return container;
+    }
+
+    const connected = view.connected;
+    if (connected) {
+      if (connected.mismatch) {
+        addText("{{ t .Localizer "The app no longer matches the OAuth client it was connected with. Sign in again." }}", "oauth2-warning");
+      } else if (connected.reauth_required) {
+        addText("{{ t .Localizer "The sign-in has expired or was revoked. Sign in again." }}", "oauth2-warning");
+      } else {
+        addText("{{ t .Localizer "Connected with" }} " + connected.client_name, "oauth2-status");
+      }
+      addButton("{{ t .Localizer "Disconnect" }}", "fa-solid fa-link-slash", "w3-red", () => {
+        if (confirm("{{ t .Localizer "Disconnect this account from the app?" }}")) {
+          post(view.disconnect_url);
+        }
+      });
+      if (!connected.mismatch && !connected.reauth_required) {
+        return container;
+      }
+    }
+
+    const newClientLink = document.createElement("a");
+    newClientLink.href = view.new_client_url;
+
+    if (view.clients.length === 0) {
+      addText("{{ t .Localizer "No OAuth client is set up for this service yet." }}", "oauth2-note");
+      newClientLink.textContent = "{{ t .Localizer "Set up an OAuth client" }}";
+      newClientLink.className = "w3-button w3-blue w3-round";
+      container.appendChild(newClientLink);
+      return container;
+    }
+
+    let select = null;
+    if (view.clients.length > 1) {
+      select = document.createElement("select");
+      select.className = "form-control";
+      select.setAttribute("aria-label", "{{ t .Localizer "OAuth client" }}");
+      view.clients.forEach(c => {
+        const option = document.createElement("option");
+        option.value = c.id;
+        option.textContent = c.shared ? c.name + " ({{ t .Localizer "Shared" }})" : c.name;
+        select.appendChild(option);
+      });
+      container.appendChild(select);
+    }
+    addButton("{{ t .Localizer "Sign in" }}", "fa-solid fa-right-to-bracket", "w3-green", () => {
+      post(view.connect_url, { client: select ? select.value : view.clients[0].id });
+    });
+    newClientLink.textContent = "{{ t .Localizer "Add another OAuth client" }}";
+    newClientLink.className = "oauth2-new-client";
+    container.appendChild(newClientLink);
+    return container;
+  }
+
   function createTypeaheadField(field, config) {
     let inputElement = document.createElement("div");
 
@@ -1664,11 +2006,44 @@ function createImageUploadField(field, config) {
     typeaheadResults.style.display = "none";
     inputElement.appendChild(typeaheadResults);
 
+    // Clear button: without it there is no way to remove a previously-selected
+    // option. We DELETE the key (rather than store {}) so the saved config omits
+    // it and the app falls back to its own default -- same as schema.Location.
+    const clearButton = document.createElement("button");
+    clearButton.type = "button";
+    clearButton.className = "w3-button w3-border w3-round w3-small";
+    clearButton.style.marginTop = "4px";
+    clearButton.textContent = "{{ t .Localizer "Clear" }}";
+    inputElement.appendChild(clearButton);
+
+    const syncClearButtonState = () => {
+      clearButton.disabled = !(field.id in config);
+    };
+
+    const clearValue = () => {
+      delete config[field.id];
+      typeaheadInput.value = "";
+      hiddenTypeaheadInput.value = "{}";
+      typeaheadResults.style.display = "none";
+      typeaheadResults.innerHTML = "";
+      syncClearButtonState();
+      updateConfigAndPreview();
+    };
+
+    clearButton.addEventListener("click", clearValue);
+    syncClearButtonState();
+
     typeaheadInput.addEventListener("input", async function () {
       const query = typeaheadInput.value.trim();
       if (!query) {
-        typeaheadResults.style.display = "none";
-        typeaheadResults.innerHTML = "";
+        // Emptying the box clears the selection too, so what the user sees
+        // matches what gets saved.
+        if (field.id in config) {
+          clearValue();
+        } else {
+          typeaheadResults.style.display = "none";
+          typeaheadResults.innerHTML = "";
+        }
         return;
       }
 
@@ -1683,6 +2058,9 @@ function createImageUploadField(field, config) {
         if (!response.ok) throw new Error("Failed to fetch typeahead options");
 
         const options = await response.json();
+        // Drop stale responses: the box was cleared or edited while this
+        // lookup was in flight.
+        if (typeaheadInput.value.trim() !== query) return;
         typeaheadResults.innerHTML = "";
 
         options.forEach(option => {
@@ -1696,6 +2074,7 @@ function createImageUploadField(field, config) {
             typeaheadResults.style.display = "none";
             typeaheadResults.innerHTML = "";
             config[field.id] = option;
+            syncClearButtonState();
             updateConfigAndPreview();
           });
           typeaheadResults.appendChild(listItem);
@@ -1929,10 +2308,100 @@ function createImageUploadField(field, config) {
     }
   }
 
+  function handleNotificationSoundChange() {
+    const sel = document.getElementById('notification_sound_select');
+    if (!sel) return;
+    const urlContainer = document.getElementById('notification_sound_url_container');
+    const triggerRow = document.getElementById('notification_sound_trigger_row');
+
+    if (urlContainer) {
+      urlContainer.style.display = (sel.value === 'custom_url') ? 'block' : 'none';
+    }
+    if (triggerRow) {
+      triggerRow.style.display = (sel.value === 'none') ? 'none' : '';
+    }
+  }
+
+  function getSelectedNotificationSound() {
+    const sel = document.getElementById('notification_sound_select');
+    if (!sel || sel.value === 'none') return '';
+    if (sel.value === 'custom_url') {
+      const urlInput = document.getElementById('notification_sound_url');
+      return urlInput ? urlInput.value.trim() : '';
+    }
+    return sel.value;
+  }
+
+  function testNotificationSound() {
+    const sel = document.getElementById('notification_sound_select');
+    if (!sel || sel.value === 'none') {
+      alert("{{ t .Localizer "Please select a sound to test." }}");
+      return;
+    }
+
+    if (sel.value === 'custom_url') {
+      const urlInput = document.getElementById('notification_sound_url');
+      const url = urlInput ? urlInput.value.trim() : '';
+      if (!url) {
+        alert("{{ t .Localizer "Please enter a valid sound URL." }}");
+        return;
+      }
+      playAudioURL(url);
+      return;
+    }
+
+    const selectedOption = sel.options[sel.selectedIndex];
+    const soundURL = selectedOption ? selectedOption.getAttribute('data-url') : '';
+    const tonePattern = selectedOption ? selectedOption.getAttribute('data-tone') : '';
+
+    if (soundURL) {
+      playAudioURL(soundURL);
+    } else if (tonePattern) {
+      playTonePattern(tonePattern);
+    }
+  }
+
+  function playAudioURL(url) {
+    const audio = new Audio(url);
+    audio.play().catch(e => {
+      console.warn("Audio playback failed:", e);
+      alert("{{ t .Localizer "Unable to play audio. Check URL and browser autoplay settings." }}");
+    });
+  }
+
+  function playTonePattern(pattern) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const parts = pattern.split(',');
+      let now = ctx.currentTime;
+      parts.forEach(part => {
+        const [freqStr, durStr] = part.split(':');
+        const freq = parseFloat(freqStr);
+        const dur = parseFloat(durStr) / 1000.0;
+        if (freq > 0) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.15, now);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + dur);
+        }
+        now += dur;
+      });
+    } catch (e) {
+      console.warn("Tone synthesis failed:", e);
+    }
+  }
+
   function collectSettings() {
       const days = Array.from(document.querySelectorAll('input[name="days"]:checked')).map(cb => cb.value);
       const weekdays = Array.from(document.querySelectorAll('input[name="weekdays"]:checked')).map(cb => cb.value);
 
+      const selectedSound = getSelectedNotificationSound();
       // Collect settings
       const settings = {
           enabled: document.getElementById('enabled').checked,
@@ -1944,6 +2413,8 @@ function createImageUploadField(field, config) {
           end_time: document.getElementById('end_time').value,
           color_filter: document.getElementById('color_filter').value,
           show_full_animation: document.getElementById('show_full_animation').value,
+          notification_sound: selectedSound,
+          notification_sound_trigger: (selectedSound && selectedSound !== 'none') ? (document.getElementById('notification_sound_trigger') ? document.getElementById('notification_sound_trigger').value : 'every_display') : '',
           days: days,
 
           use_custom_recurrence: document.getElementById('use_custom_recurrence').checked,
@@ -2106,14 +2577,16 @@ function createImageUploadField(field, config) {
       reader.readAsText(file);
   }
 
-  function deleteApp(deviceId, iname, deleteOnCancel) {
+  // Named deleteAppFromConfig (not deleteApp) so deferred manager.js does not
+  // replace this with its global deleteApp(), which always prompts "Delete App?".
+  function deleteAppFromConfig(deviceId, iname, redirectTo = "/") {
       fetch(`/devices/${deviceId}/${iname}/delete`, {
         method: 'POST'
       }).then(() => {
-           window.location.href = "/";
+           window.location.href = redirectTo;
       }).catch(() => {
         alert("{{ t .Localizer "Error deleting app." }}");
-        window.location.href = "/";
+        window.location.href = redirectTo;
       });
   }
 
@@ -2132,6 +2605,9 @@ function createImageUploadField(field, config) {
     const previewImage = document.getElementById('previewImage');
     if (previewImage) {
         previewImage.addEventListener('load', () => {
+            previewImage.classList.add('loaded');
+        });
+        previewImage.addEventListener('error', () => {
             previewImage.classList.add('loaded');
         });
         // Handle cached images
@@ -2217,7 +2693,7 @@ function createImageUploadField(field, config) {
     const cancelButton = document.getElementById("cancelButton");
     if (cancelButton) cancelButton.addEventListener("click", () => {
         if (deleteOnCancel) {
-            deleteApp('{{ .Device.ID }}', '{{ .App.Iname }}', true);
+            deleteAppFromConfig('{{ .Device.ID }}', '{{ .App.Iname }}', '/devices/{{ .Device.ID }}/addapp');
         } else {
             window.location.href = "/";
         }
@@ -2225,7 +2701,7 @@ function createImageUploadField(field, config) {
     const cancelButtonTop = document.getElementById("cancelButtonTop");
     if (cancelButtonTop) cancelButtonTop.addEventListener("click", () => {
         if (deleteOnCancel) {
-            deleteApp('{{ .Device.ID }}', '{{ .App.Iname }}', true);
+            deleteAppFromConfig('{{ .Device.ID }}', '{{ .App.Iname }}', '/devices/{{ .Device.ID }}/addapp');
         } else {
             window.location.href = "/";
         }

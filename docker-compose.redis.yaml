@@ -13,10 +13,23 @@ services:
       - PGID=${GID:-${UID:-1000}}
       - SYSTEM_APPS_REPO
       - PRODUCTION
-      - REDIS_URL=redis://redis:6379
+      - LOG_LEVEL
       - ENABLE_USER_REGISTRATION
       - SINGLE_USER_AUTO_LOGIN
+      - BLOCK_CUSTOM_APPS
+      - PIXLET_HTTP_BLOCK_PRIVATE_IPS
+      - PIXLET_HTTP_TIMEOUT
+      - PIXLET_HTTP_MAX_RESPONSE_MB
       - GITHUB_TOKEN
+      - FIRMWARE_INCLUDE_ALPHA
+      - TRONBYT_BRANCH
+      - TRONBYT_REPO_URL
+      - TRONBYT_COMMIT
+      - NIBLET_CLOUD_URL
+      - MAX_REPO_SIZE_MB
+      - ENABLE_PPROF
+      - REDIS_URL=redis://redis:6379
+
 
     healthcheck:
       test: ["CMD", "/app/tronbyt-server", "health"]

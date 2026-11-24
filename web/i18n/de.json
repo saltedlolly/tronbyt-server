@@ -1,4 +1,16 @@
 {
+  "App info": {
+    "other": "App-Info"
+  },
+  "View app info": {
+    "other": "App-Info anzeigen"
+  },
+  "App details": {
+    "other": "App-Details"
+  },
+  "View app details": {
+    "other": "App-Details anzeigen"
+  },
   "Refresh options": {
     "other": "Optionen aktualisieren"
   },
@@ -464,6 +476,18 @@
   "Refresh": {
     "other": "Aktualisieren"
   },
+  "Delete downloaded repo": {
+    "other": "Heruntergeladenes Repo löschen"
+  },
+  "Deleting...": {
+    "other": "Wird gelöscht..."
+  },
+  "Delete the downloaded repo from disk? Use Refresh to download it again.": {
+    "other": "Das heruntergeladene Repo vom Datenträger löschen? Zum erneuten Herunterladen auf Aktualisieren klicken."
+  },
+  "Repository not downloaded locally. Use Refresh to download it again.": {
+    "other": "Repository lokal nicht vorhanden. Zum Herunterladen auf Aktualisieren klicken."
+  },
   "Change Repository": {
     "other": "Repo ändern"
   },
@@ -503,11 +527,17 @@
   "MatrixPortal S3 Square": {
     "other": "MatrixPortal S3 Square"
   },
+  "MatrixPortal S3 Wide": {
+    "other": "MatrixPortal S3 Wide"
+  },
   "MatrixPortal S3 Waveshare": {
     "other": "MatrixPortal S3 Waveshare"
   },
   "Waveshare S3": {
     "other": "Waveshare S3"
+  },
+  "Waveshare S3 Wide": {
+    "other": "Waveshare S3 Wide"
   },
   "Other": {
     "other": "Sonstige"
@@ -527,8 +557,8 @@
   "Version": {
     "other": "Version"
   },
-  "Firmware is automatically updated when the server starts.": {
-    "other": "Firmware wird automatisch aktualisiert, wenn der Server startet."
+  "New firmware releases are downloaded automatically (checked every 12 hours).": {
+    "other": "Neue Firmware-Versionen werden automatisch heruntergeladen (Prüfung alle 12 Stunden)."
   },
   "No firmware version information available": {
     "other": "Keine Firmware-Versionsinformationen verfügbar"
@@ -542,8 +572,8 @@
   "Download": {
     "other": "Herunterladen"
   },
-  "Note: This updates the firmware files available for flashing, not the firmware on existing devices. Devices must be manually reflashed to use the new firmware.": {
-    "other": "Hinweis: Dies aktualisiert die zum Flashen verfügbaren Firmware-Dateien, nicht die Firmware auf vorhandenen Geräten. Geräte müssen manuell neu geflasht werden, um die neue Firmware zu verwenden."
+  "Note: This updates the firmware files available for flashing, not the firmware on existing devices. Devices must be manually updated to use the new firmware.": {
+    "other": "Hinweis: Dies aktualisiert die zum Flashen verfügbaren Firmware-Dateien, nicht die Firmware auf vorhandenen Geräten. Geräte müssen manuell aktualisiert werden, um die neue Firmware zu verwenden."
   },
   "User Settings": {
     "other": "Einstellungen"
@@ -554,6 +584,9 @@
   "Custom apps repository configured": {
     "other": "Benutzerdefiniertes Apps-Repository konfiguriert"
   },
+  "Custom apps are disabled on this server.": {
+    "other": "Benutzerdefinierte Apps sind auf diesem Server deaktiviert."
+  },
   "No custom repository configured.": {
     "other": "Kein benutzerdefiniertes Repository konfiguriert."
   },
@@ -562,6 +595,9 @@
   },
   "Remove": {
     "other": "Löschen"
+  },
+  "To use a branch other than the default, end the URL with #branch-name.": {
+    "other": "Um einen anderen als den Standard-Branch zu verwenden, hängen Sie #branch-name an das Ende der URL an."
   },
   "Replacing an existing custom repo will delete the previous repo and break any apps using that repo.": {
     "other": "Das Ersetzen eines vorhandenen benutzerdefinierten Repos löscht das vorherige Repo und alle Apps, die dieses Repo verwenden."
@@ -734,12 +770,6 @@
   "Delete": {
     "other": "Löschen"
   },
-  "Unmark Broken": {
-    "other": "Als funktionierend markieren"
-  },
-  "Mark Broken": {
-    "other": "Als defekt markieren"
-  },
   "app": {
     "other": "App"
   },
@@ -812,6 +842,9 @@
   "Firmware files available for generating or flashing devices.": {
     "other": "Firmware-Dateien zum Generieren oder Flashen von Geräten verfügbar."
   },
+  "View firmware releases on GitHub": {
+    "other": "Firmware-Releases auf GitHub ansehen"
+  },
   "Manage backups and user accounts for this server.": {
     "other": "Verwalten Sie Backups und Benutzerkonten für diesen Server."
   },
@@ -880,6 +913,9 @@
   },
   "Admin": {
     "other": "Admin"
+  },
+  "Choose an app to install on this device.": {
+    "other": "Wählen Sie eine App zur Installation auf diesem Gerät."
   },
   "Choose an app to install on this device, then configure its timing and options.": {
     "other": "Wählen Sie eine App, die Sie auf dieses Gerät installieren möchten, und konfigurieren Sie dann ihre Zeitsteuerung und Optionen."
@@ -1036,6 +1072,30 @@
   },
   "Show Render Debug": {
     "other": "Debug-Ausgabe anzeigen"
+  },
+  "Debug": {
+    "other": "Debug"
+  },
+  "Render debug page description": {
+    "other": "App-Konfiguration und Pixlet-Debug-Ausgabe ansehen, ohne jede Bearbeitungsseite zu öffnen."
+  },
+  "Render debug output": {
+    "other": "Debug-Ausgabe vom Rendern"
+  },
+  "Refresh render debug": {
+    "other": "Debug-Ausgabe aktualisieren"
+  },
+  "Failed to refresh debug output.": {
+    "other": "Debug-Ausgabe konnte nicht aktualisiert werden."
+  },
+  "No render debug output yet.": {
+    "other": "Noch keine Debug-Ausgabe vom Rendern."
+  },
+  "This device has no apps installed.": {
+    "other": "Auf diesem Gerät sind keine Apps installiert."
+  },
+  "Not rendered yet": {
+    "other": "Noch nicht gerendert"
   },
   "Cancel": {
     "other": "Abbrechen"
@@ -1282,6 +1342,9 @@
   },
   "Set Schedule": {
     "other": "Zeitplan festlegen"
+  },
+  "Clear": {
+    "other": "Löschen"
   },
   "Clear Schedule": {
     "other": "Zeitplan löschen"
@@ -1574,6 +1637,57 @@
   "Dim Start Time": {
     "other": "Dimm-Startzeit"
   },
+  "At a fixed time": {
+    "other": "Zu einer festen Uhrzeit"
+  },
+  "At sunrise": {
+    "other": "Bei Sonnenaufgang"
+  },
+  "At sunset": {
+    "other": "Bei Sonnenuntergang"
+  },
+  "Today's sunrise": {
+    "other": "Heutiger Sonnenaufgang"
+  },
+  "Today's sunset": {
+    "other": "Heutiger Sonnenuntergang"
+  },
+  "When night mode ends": {
+    "other": "Wenn der Nachtmodus endet"
+  },
+  "Same as weekdays": {
+    "other": "Wie an Wochentagen"
+  },
+  "minutes after (negative: before)": {
+    "other": "Minuten danach (negativ: davor)"
+  },
+  "Limits": {
+    "other": "Grenzen"
+  },
+  "Not before": {
+    "other": "Nicht vor"
+  },
+  "Not after": {
+    "other": "Nicht nach"
+  },
+  "Night End on Weekends": {
+    "other": "Nachtmodus Endzeit am Wochenende"
+  },
+  "Dim End Time": {
+    "other": "Dimm-Endzeit"
+  },
+  "Dim End on Weekends": {
+    "other": "Dimm-Endzeit am Wochenende"
+  },
+  "By default dim mode ends when night mode ends.": {
+    "other": "Standardmäßig endet der Dimm-Modus, wenn der Nachtmodus endet."
+  },
+  "Weekend ends apply on Saturday and Sunday mornings.": {
+    "other": "Die Wochenend-Endzeit gilt am Samstag- und Sonntagmorgen."
+  },
+  "Set this device's location to use sunrise and sunset.": {
+    "other": "Lege den Standort dieses Geräts fest, um Sonnenaufgang und Sonnenuntergang zu verwenden."
+  },
   "Leave empty to disable dim mode. Dim mode ends at Night End Time (if set) or 6:00 AM by default.": {
     "other": "Leer lassen, um den Dimm-Modus zu deaktivieren. Der Dimm-Modus endet standardmäßig zur Nacht-Endzeit (falls festgelegt) oder um 6:00 Uhr."
   },
@@ -1781,6 +1895,9 @@
   "Username already exists": {
     "other": "Benutzername existiert bereits."
   },
+  "Invalid username.": {
+    "other": "Ungültiger Benutzername. Nur Buchstaben, Ziffern und . _ @ + - sind erlaubt; das erste Zeichen muss ein Buchstabe oder eine Ziffer sein."
+  },
   "Invalid username or password": {
     "other": "Ungültiger Benutzername oder Passwort."
   },
@@ -1817,12 +1934,6 @@
   "Administrator": {
     "other": "Administrator"
   },
-  "MarkAppBrokenConfirm": {
-    "other": "Möchten Sie '{{.AppName}}' wirklich als defekt markieren? Dies fügt 'broken: true' zur manifest.yaml hinzu und verhindert die Installation."
-  },
-  "UnmarkAppBrokenConfirm": {
-    "other": "Möchten Sie die Markierung als defekt für '{{.AppName}}' entfernen? Dies setzt 'broken: false' in der manifest.yaml und ermöglicht die Installation."
-  },
   "Copy to...": {
     "other": "Kopieren nach..."
   },
@@ -1837,6 +1948,9 @@
   },
   "Invalid JSON file": {
     "other": "Ungültige JSON-Datei"
+  },
+  "Invalid night or dim mode schedule in file": {
+    "other": "Ungültiger Nacht- oder Dimm-Modus-Zeitplan in der Datei"
   },
   "Import failed. See server logs for details.": {
     "other": "Import fehlgeschlagen. Details in den Server-Logs."
@@ -1883,14 +1997,41 @@
   "Unknown": {
     "other": "Unbekannt"
   },
+  "or": {
+    "other": "oder"
+  },
+  "Optional": {
+    "other": "Optional"
+  },
+  "USB flash (recovery, new Wi-Fi, or first-time setup)": {
+    "other": "USB-Flash (Recovery, neues WLAN oder Ersteinrichtung)"
+  },
+  "USB cable required": {
+    "other": "USB-Kabel erforderlich"
+  },
+  "Flash over USB": {
+    "other": "Per USB flashen"
+  },
+  "Download a firmware file with your Wi-Fi and server settings, then flash it with a web flasher. Use this for a new device, recovery, or when you must change Wi-Fi or server URL stored on the chip.": {
+    "other": "Laden Sie eine Firmware-Datei mit WLAN- und Server-Einstellungen herunter und flashen Sie sie mit einem Web-Flasher. Für neue Geräte, Recovery oder wenn Sie WLAN oder Server-URL auf dem Chip ändern müssen."
+  },
+  "Advanced: app-only binary for flashing at 0x10000 on devices that already have a bootloader. Most first-time setups should leave this unchecked (full image at 0x0).": {
+    "other": "Erweitert: Nur-App-Binärdatei zum Flashen bei 0x10000 auf Geräten mit Bootloader. Bei Ersteinrichtung in der Regel deaktiviert lassen (vollständiges Image bei 0x0)."
+  },
+  "Update over Wi-Fi (OTA)": {
+    "other": "Update über WLAN (OTA)"
+  },
   "Firmware Update": {
     "other": "Firmware-Update"
+  },
+  "Install a new firmware version over the air while the device stays connected to Wi-Fi.": {
+    "other": "Installieren Sie eine neue Firmware-Version over-the-air, während das Gerät mit dem WLAN verbunden bleibt."
   },
   "Downloaded firmware version": {
     "other": "Heruntergeladene Firmware-Version"
   },
-  "Device Version": {
-    "other": "Geräte-Version"
+  "Version on Device": {
+    "other": "Version auf dem Gerät"
   },
   "Swap Colors (Fix for some Tidbyt Gen 1 displays)": {
     "other": "Farben tauschen (Fix für manche Tidbyt Gen 1 Displays)"
@@ -2045,8 +2186,8 @@
   "After generating and downloading the firmware file, use one of these web-based flashers:": {
     "other": "Nachdem die Firmware-Datei generiert und heruntergeladen wurde, verwenden Sie einen dieser webbasierten Flasher:"
   },
-  "Check this for OTA-only firmware (app only, flash at 0x10000). Leave unchecked for a full flash binary that includes the bootloader and partition table (flash at 0x0).  To update the firmware on device go to the edit device page and scroll down to the firmware update section.": {
-    "other": "Aktivieren Sie dies für reine OTA-Firmware (nur App, Flash bei 0x10000). Lassen Sie es deaktiviert für eine vollständige Flash-Binärdatei, die den Bootloader und die Partitionstabelle enthält (Flash bei 0x0). Um die Firmware auf dem Gerät zu aktualisieren, gehen Sie zur Seite \"Gerät bearbeiten\" und scrollen Sie nach unten zum Abschnitt \"Firmware-Update\"."
+  "Check this for OTA-only firmware (app only, flash at 0x10000). Leave unchecked for a full flash binary that includes the bootloader and partition table (flash at 0x0). Use the Firmware Update section on this page (or Edit Device → Maintenance) to install updates over the air on an already-flashed device.": {
+    "other": "Aktivieren Sie dies für reine OTA-Firmware (nur App, Flash bei 0x10000). Lassen Sie es deaktiviert für eine vollständige Flash-Binärdatei, die den Bootloader und die Partitionstabelle enthält (Flash bei 0x0). Nutzen Sie den Abschnitt „Firmware-Update“ auf dieser Seite (oder Gerät bearbeiten → Wartung), um Updates over-the-air auf einem bereits geflashten Gerät zu installieren."
   },
   "Click Connect and select your device's serial port": {
     "other": "Klicken Sie auf \"Verbinden\" und wählen Sie den seriellen Anschluss Ihres Geräts aus"
@@ -2120,9 +2261,6 @@
   "Enable dim Mode": {
     "other": "Dimm-Modus aktivieren"
   },
-  "Dim mode ends at Night End Time (if set) or 6:00 AM by default.": {
-    "other": "Der Dimm-Modus endet zur Nacht-Endzeit (falls gesetzt) oder standardmäßig um 6:00 Uhr."
-  },
   "Apply custom filters to the image during dim mode.": {
     "other": "Benutzerdefinierte Filter auf das Bild im Dimm-Modus anwenden."
   },
@@ -2141,6 +2279,12 @@
   "Plays a short tone on the built-in speaker when the touch button is used. Takes effect immediately.": {
     "other": "Spielt einen kurzen Ton über den eingebauten Lautsprecher ab, wenn die Touch-Taste verwendet wird. Wird sofort wirksam."
   },
+  "Startup Sound": {
+    "other": "Startton"
+  },
+  "Plays a short jingle on boot when the device starts up.": {
+    "other": "Spielt beim Starten des Geräts einen kurzen Jingle ab."
+  },
   "Leave blank to auto-generate": {
     "other": "Leer lassen zum automatischen Generieren"
   },
@@ -2158,5 +2302,362 @@
   },
   "You are accessing this server via localhost. For proper firmware generation you should use:": {
     "other": "Sie greifen über localhost auf diesen Server zu. Für eine korrekte Firmware-Generierung sollten Sie Folgendes verwenden:"
+  },
+  "Mute Sounds": {
+    "other": "Töne stummschalten"
+  },
+  "Firmware update available": {
+    "other": "Firmware-Update verfügbar"
+  },
+  "Muted": {
+    "other": "Stummgeschaltet"
+  },
+  "Sounds Muted": {
+    "other": "Töne stummgeschaltet"
+  },
+  "Mute all sounds": {
+    "other": "Alle Töne stummschalten"
+  },
+  "Mute in Night Mode": {
+    "other": "Im Nachtmodus stummschalten"
+  },
+  "Disable all sound notifications during night mode.": {
+    "other": "Alle Ton-Benachrichtigungen im Nachtmodus deaktivieren."
+  },
+  "Speaker Volume": {
+    "other": "Lautsprecher-Lautstärke"
+  },
+  "Volume": {
+    "other": "Lautstärke"
+  },
+  "Night Mode Volume": {
+    "other": "Nachtmodus-Lautstärke"
+  },
+  "Set playback volume during night mode (0–100%).": {
+    "other": "Wiedergabelautstärke im Nachtmodus festlegen (0–100%)."
+  },
+  "Dim Mode Volume": {
+    "other": "Dimmmodus-Lautstärke"
+  },
+  "Set playback volume during dim mode (0–100%).": {
+    "other": "Wiedergabelautstärke im Dimmmodus festlegen (0–100%)."
+  },
+  "Mute in Dim Mode": {
+    "other": "Im Dimmmodus stummschalten"
+  },
+  "Disable all sound notifications during dim mode.": {
+    "other": "Alle Ton-Benachrichtigungen im Dimmmodus deaktivieren."
+  },
+  "Set playback volume for sound notifications and chimes (0–100%).": {
+    "other": "Wiedergabelautstärke für Ton-Benachrichtigungen und Signaltöne festlegen (0–100%)."
+  },
+  "Test Sound": {
+    "other": "Ton testen"
+  },
+  "Play on Device": {
+    "other": "Auf Gerät abspielen"
+  },
+  "Send an instant test chime to verify speaker output and volume levels on this device.": {
+    "other": "Einen Testton senden, um die Lautsprecherausgabe und Lautstärke auf diesem Gerät zu prüfen."
+  },
+  "Sent to device": {
+    "other": "An Gerät gesendet"
+  },
+  "Playing...": {
+    "other": "Wiedergabe..."
+  },
+  "Number of installs": {
+    "other": "Anzahl der Installationen"
+  },
+  "Popularity": {
+    "other": "Beliebtheit"
+  },
+  "Automatic Updates": {
+    "other": "Automatische Updates"
+  },
+  "Update Schedule": {
+    "other": "Aktualisierungszeitplan"
+  },
+  "Automatically update system apps every 12 hours": {
+    "other": "System-Apps automatisch alle 12 Stunden aktualisieren"
+  },
+  "Automatic updates may change or break apps already installed on your devices.": {
+    "other": "Automatische Updates können bereits auf Ihren Geräten installierte Apps verändern oder funktionsunfähig machen."
+  },
+  "Failed to save automatic update preference.": {
+    "other": "Die Einstellung für automatische Updates konnte nicht gespeichert werden."
+  },
+  "Automatic update preference saved.": {
+    "other": "Die Einstellung für automatische Updates wurde gespeichert."
+  },
+  "Saving...": {
+    "other": "Wird gespeichert..."
+  },
+  "Off": {
+    "other": "Aus"
+  },
+  "Paused · NIBLET_CLOUD_URL is empty": {
+    "other": "Pausiert · NIBLET_CLOUD_URL ist leer"
+  },
+  "verified": {
+    "other": "verifiziert"
+  },
+  "You can change this anytime in System Settings.": {
+    "other": "Sie können dies jederzeit in den Systemeinstellungen ändern."
+  },
+  "Not now": {
+    "other": "Nicht jetzt"
+  },
+  "Contribute to community app stats": {
+    "other": "Zu Community-App-Statistiken beitragen"
+  },
+  "Show stats from Niblet community": {
+    "other": "Statistiken an die Niblet-Community senden"
+  },
+  "Community app stats description": {
+    "other": "Teilen Sie, welche Bibliotheks-Apps Sie nutzen und eine ungefähre Geräteanzahl, damit andere beliebte Apps finden. Keine Namen, Einstellungen oder eigenen Apps—verwaltet von Niblet. Jederzeit unter Systemeinstellungen änderbar."
+  },
+  "Continue": {
+    "other": "Weiter"
+  },
+  "Help other Tronbyt/Niblet users discover great apps. Your Tronbyt shares which library apps you use and a rough device count only when they change, plus a tiny weekly check-in. Your name, devices, settings, and custom apps are never included.": {
+    "other": "Helfen Sie anderen Tronbyt-/Niblet-Nutzern, großartige Apps zu entdecken. Ihr Tronbyt teilt nur bei Änderungen mit, welche Bibliotheks-Apps Sie verwenden, und eine ungefähre Geräteanzahl, dazu ein kurzes wöchentliches Lebenszeichen. Ihr Name, Ihre Geräte, Einstellungen und eigenen Apps sind nie enthalten."
+  },
+  "Niblet manages the community stats. Your IP address is used only to block spam and isn't saved with your stats, which are removed 30 days after your Tronbyt stops checking in.": {
+    "other": "Niblet verwaltet die Community-Statistiken. Ihre IP-Adresse wird nur zur Spam-Abwehr verwendet und nicht mit Ihren Statistiken gespeichert, die 30 Tage nach dem letzten Lebenszeichen Ihres Tronbyt entfernt werden."
+  },
+  "Niblet Cloud": {
+    "other": "Niblet Cloud"
+  },
+  "Allow Niblet Cloud connectivity": {
+    "other": "Niblet-Cloud-Verbindung erlauben"
+  },
+  "Niblet Cloud connectivity description": {
+    "other": "Wenn aktiviert, darf dieser Server Niblet Cloud für öffentliche Installationszahlen bei System-Apps und, sofern Sie unten zustimmen, für Community-App-Statistiken kontaktieren. Deaktivieren Sie dies, um die gesamte Niblet-Datenerfassung zu stoppen, ohne NIBLET_CLOUD_URL zu ändern."
+  },
+  "Niblet Cloud hard disabled description": {
+    "other": "Niblet Cloud ist vollständig deaktiviert, weil NIBLET_CLOUD_URL in Ihrer Umgebung auf einen leeren String gesetzt ist. Dieser Server kontaktiert Niblet nicht für Installationszahlen oder Community-App-Statistiken. Zum Aktivieren entfernen Sie NIBLET_CLOUD_URL aus Ihrer .env und starten den Server neu."
+  },
+  "Paused · Niblet Cloud is turned off in System Settings": {
+    "other": "Pausiert · Niblet Cloud ist in den Systemeinstellungen deaktiviert"
+  },
+  "Community app stats": {
+    "other": "Community-App-Statistiken"
+  },
+  "Contribute": {
+    "other": "Beitragen"
+  },
+  "Turn this off before clearing NIBLET_CLOUD_URL, or your stats will only be removed after 30 days.": {
+    "other": "Deaktivieren Sie dies, bevor Sie NIBLET_CLOUD_URL leeren, sonst werden Ihre Statistiken erst nach 30 Tagen entfernt."
+  },
+  "Off · removing your stats": {
+    "other": "Aus · Ihre Statistiken werden entfernt"
+  },
+  "Couldn't reach Niblet yet · will retry automatically": {
+    "other": "Niblet noch nicht erreichbar · wird automatisch erneut versucht"
+  },
+  "Connecting to Niblet…": {
+    "other": "Verbindung zu Niblet wird hergestellt…"
+  },
+  "Contributing · last shared": {
+    "other": "Beitrag aktiv · zuletzt geteilt"
+  },
+  "Contributing · first update pending": {
+    "other": "Beitrag aktiv · erste Aktualisierung ausstehend"
+  },
+  "Contributing · starts when you add a device": {
+    "other": "Beitrag aktiv · startet, sobald Sie ein Gerät hinzufügen"
+  },
+  "What's Changed": {
+    "other": "Änderungen"
+  },
+  "New Contributors": {
+    "other": "Neue Mitwirkende"
+  },
+  "Full Changelog": {
+    "other": "Vollständiges Änderungsprotokoll"
+  },
+  "Release Details": {
+    "other": "Versionsdetails"
+  },
+  "No Changes Provided": {
+    "other": "Keine Änderungen angegeben"
+  },
+  "Could not load the app's settings.": {
+    "other": "Die Einstellungen der App konnten nicht geladen werden."
+  },
+  "This app field does not support sign-in on this server.": {
+    "other": "Dieses App-Feld unterstützt die Anmeldung auf diesem Server nicht."
+  },
+  "This app declares invalid OAuth endpoints.": {
+    "other": "Diese App gibt ungültige OAuth-Endpunkte an."
+  },
+  "The selected OAuth client cannot be used with this app.": {
+    "other": "Der ausgewählte OAuth-Client kann mit dieser App nicht verwendet werden."
+  },
+  "The sign-in link is invalid or was already used. Please try again.": {
+    "other": "Der Anmeldelink ist ungültig oder wurde bereits verwendet. Bitte versuche es erneut."
+  },
+  "The sign-in took too long. Please try again.": {
+    "other": "Die Anmeldung hat zu lange gedauert. Bitte versuche es erneut."
+  },
+  "Sign-in failed.": {
+    "other": "Anmeldung fehlgeschlagen."
+  },
+  "The app no longer exists.": {
+    "other": "Die App existiert nicht mehr."
+  },
+  "The OAuth client no longer exists.": {
+    "other": "Der OAuth-Client existiert nicht mehr."
+  },
+  "Sign-in failed: the provider did not accept the authorization code.": {
+    "other": "Anmeldung fehlgeschlagen: Der Anbieter hat den Autorisierungscode nicht akzeptiert."
+  },
+  "Could not save the sign-in.": {
+    "other": "Die Anmeldung konnte nicht gespeichert werden."
+  },
+  "Please fill in the name and client ID.": {
+    "other": "Bitte gib den Namen und die Client-ID ein."
+  },
+  "Invalid authorization endpoint:": {
+    "other": "Ungültiger Autorisierungsendpunkt:"
+  },
+  "Invalid token endpoint:": {
+    "other": "Ungültiger Token-Endpunkt:"
+  },
+  "OAuth client saved.": {
+    "other": "OAuth-Client gespeichert."
+  },
+  "OAuth client deleted.": {
+    "other": "OAuth-Client gelöscht."
+  },
+  "OAuth Clients": {
+    "other": "OAuth-Clients"
+  },
+  "Apps that connect to an online account sign in through an OAuth client you register with that service.": {
+    "other": "Apps, die sich mit einem Online-Konto verbinden, melden sich über einen OAuth-Client an, den du bei diesem Dienst registrierst."
+  },
+  "Your OAuth Clients": {
+    "other": "Deine OAuth-Clients"
+  },
+  "An app offers a client only when both of its endpoints match the ones the app declares.": {
+    "other": "Eine App bietet einen Client nur an, wenn beide Endpunkte mit denen der App übereinstimmen."
+  },
+  "Shared": {
+    "other": "Geteilt"
+  },
+  "Owner": {
+    "other": "Besitzer"
+  },
+  "Authorization endpoint": {
+    "other": "Autorisierungsendpunkt"
+  },
+  "Token endpoint": {
+    "other": "Token-Endpunkt"
+  },
+  "Redirect URI": {
+    "other": "Weiterleitungs-URI"
+  },
+  "Connected apps": {
+    "other": "Verbundene Apps"
+  },
+  "Delete this OAuth client? Apps signed in with it will be disconnected.": {
+    "other": "Diesen OAuth-Client löschen? Damit angemeldete Apps werden getrennt."
+  },
+  "No OAuth clients yet.": {
+    "other": "Noch keine OAuth-Clients."
+  },
+  "Edit OAuth Client": {
+    "other": "OAuth-Client bearbeiten"
+  },
+  "New OAuth Client": {
+    "other": "Neuer OAuth-Client"
+  },
+  "Register an application with the service, using the redirect URI below, then enter the client ID and secret it gives you.": {
+    "other": "Registriere beim Dienst eine Anwendung mit der unten stehenden Weiterleitungs-URI und gib dann die erhaltene Client-ID und das Secret ein."
+  },
+  "Many services accept only https redirect URIs. If this one starts with http://, open Tronbyt over HTTPS first.": {
+    "other": "Viele Dienste akzeptieren nur https-Weiterleitungs-URIs. Wenn diese mit http:// beginnt, öffne Tronbyt zuerst über HTTPS."
+  },
+  "The client secret is sent only to this token endpoint.": {
+    "other": "Das Client-Secret wird nur an diesen Token-Endpunkt gesendet."
+  },
+  "Client ID": {
+    "other": "Client-ID"
+  },
+  "Client secret": {
+    "other": "Client-Secret"
+  },
+  "Set. Leave empty to keep it.": {
+    "other": "Gesetzt. Leer lassen, um es zu behalten."
+  },
+  "Leave empty for public clients that use PKCE only.": {
+    "other": "Leer lassen für öffentliche Clients, die nur PKCE verwenden."
+  },
+  "Sharing": {
+    "other": "Freigabe"
+  },
+  "Available to all users of this server": {
+    "other": "Für alle Benutzer dieses Servers verfügbar"
+  },
+  "Each user still signs in with their own account. Only the app registration is shared.": {
+    "other": "Jeder Benutzer meldet sich weiterhin mit seinem eigenen Konto an. Geteilt wird nur die App-Registrierung."
+  },
+  "This app uses Tidbyt's sign-in, which this server does not support.": {
+    "other": "Diese App verwendet die Tidbyt-Anmeldung, die dieser Server nicht unterstützt."
+  },
+  "The app no longer matches the OAuth client it was connected with. Sign in again.": {
+    "other": "Die App passt nicht mehr zum OAuth-Client, mit dem sie verbunden wurde. Bitte melde dich erneut an."
+  },
+  "The sign-in has expired or was revoked. Sign in again.": {
+    "other": "Die Anmeldung ist abgelaufen oder wurde widerrufen. Bitte melde dich erneut an."
+  },
+  "Connected with": {
+    "other": "Verbunden mit"
+  },
+  "Disconnect": {
+    "other": "Trennen"
+  },
+  "Disconnect this account from the app?": {
+    "other": "Dieses Konto von der App trennen?"
+  },
+  "No OAuth client is set up for this service yet.": {
+    "other": "Für diesen Dienst ist noch kein OAuth-Client eingerichtet."
+  },
+  "Set up an OAuth client": {
+    "other": "OAuth-Client einrichten"
+  },
+  "OAuth client": {
+    "other": "OAuth-Client"
+  },
+  "Sign in": {
+    "other": "Anmelden"
+  },
+  "Add another OAuth client": {
+    "other": "Weiteren OAuth-Client hinzufügen"
+  },
+  "Up to date": {
+    "other": "Aktuell"
+  },
+  "Update available:": {
+    "other": "Update verfügbar:"
+  },
+  "Reinstall Selected Firmware": {
+    "other": "Ausgewählte Firmware neu installieren"
+  },
+  "Use 0 to re-render every rotation.": {
+    "other": "0 rendert die App bei jeder Rotation neu."
+  },
+  "Why isn't my app updating?": {
+    "other": "Warum aktualisiert sich meine App nicht?"
+  },
+  "Re-rendering is not the same as fetching new data.": {
+    "other": "Neu rendern ist nicht dasselbe wie neue Daten abrufen."
+  },
+  "0 re-renders the app every time it comes up in rotation.": {
+    "other": "Bei 0 wird die App jedes Mal neu gerendert, wenn sie in der Rotation an der Reihe ist."
+  },
+  "Many apps cache the data they fetch from the web for a set time (TTL) chosen by the app's author. Until that cache expires, each re-render might show the same data, even at 0.": {
+    "other": "Viele Apps speichern die aus dem Web abgerufenen Daten für eine vom App-Autor festgelegte Zeit (TTL) zwischen. Bis dieser Cache abläuft, zeigt jedes erneute Rendern möglicherweise dieselben Daten, auch bei 0."
   }
 }

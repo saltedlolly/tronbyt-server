@@ -1,4 +1,16 @@
 {
+  "App info": {
+    "other": "App info"
+  },
+  "View app info": {
+    "other": "View app info"
+  },
+  "App details": {
+    "other": "App details"
+  },
+  "View app details": {
+    "other": "View app details"
+  },
   "Refresh options": {
     "other": "Refresh options"
   },
@@ -464,6 +476,18 @@
   "Refresh": {
     "other": "Refresh"
   },
+  "Delete downloaded repo": {
+    "other": "Delete downloaded repo"
+  },
+  "Deleting...": {
+    "other": "Deleting..."
+  },
+  "Delete the downloaded repo from disk? Use Refresh to download it again.": {
+    "other": "Delete the downloaded repo from disk? Use Refresh to download it again."
+  },
+  "Repository not downloaded locally. Use Refresh to download it again.": {
+    "other": "Repository not downloaded locally. Use Refresh to download it again."
+  },
   "Change Repository": {
     "other": "Change Repository"
   },
@@ -503,11 +527,17 @@
   "MatrixPortal S3 Square": {
     "other": "MatrixPortal S3 Square"
   },
+  "MatrixPortal S3 Wide": {
+    "other": "MatrixPortal S3 Wide"
+  },
   "MatrixPortal S3 Waveshare": {
     "other": "MatrixPortal S3 Waveshare"
   },
   "Waveshare S3": {
     "other": "Waveshare S3"
+  },
+  "Waveshare S3 Wide": {
+    "other": "Waveshare S3 Wide"
   },
   "Other": {
     "other": "Other"
@@ -527,8 +557,8 @@
   "Version": {
     "other": "Version"
   },
-  "Firmware is automatically updated when the server starts.": {
-    "other": "Firmware is automatically updated when the server starts."
+  "New firmware releases are downloaded automatically (checked every 12 hours).": {
+    "other": "New firmware releases are downloaded automatically (checked every 12 hours)."
   },
   "No firmware version information available": {
     "other": "No firmware version information available"
@@ -542,8 +572,8 @@
   "Download": {
     "other": "Download"
   },
-  "Note: This updates the firmware files available for flashing, not the firmware on existing devices. Devices must be manually reflashed to use the new firmware.": {
-    "other": "Note: This updates the firmware files available for flashing, not the firmware on existing devices. Devices must be manually reflashed to use the new firmware."
+  "Note: This updates the firmware files available for flashing, not the firmware on existing devices. Devices must be manually updated to use the new firmware.": {
+    "other": "Note: This updates the firmware files available for flashing, not the firmware on existing devices. Devices must be manually updated to use the new firmware."
   },
   "User Settings": {
     "other": "User Settings"
@@ -554,6 +584,9 @@
   "Custom apps repository configured": {
     "other": "Custom apps repository configured"
   },
+  "Custom apps are disabled on this server.": {
+    "other": "Custom apps are disabled on this server."
+  },
   "No custom repository configured.": {
     "other": "No custom repository configured."
   },
@@ -562,6 +595,9 @@
   },
   "Remove": {
     "other": "Remove"
+  },
+  "To use a branch other than the default, end the URL with #branch-name.": {
+    "other": "To use a branch other than the default, end the URL with #branch-name."
   },
   "Replacing an existing custom repo will delete the previous repo and break any apps using that repo.": {
     "other": "Replacing an existing custom repo will delete the previous repo and break any apps using that repo."
@@ -734,12 +770,6 @@
   "Delete": {
     "other": "Delete"
   },
-  "Unmark Broken": {
-    "other": "Unmark Broken"
-  },
-  "Mark Broken": {
-    "other": "Mark Broken"
-  },
   "app": {
     "other": "app"
   },
@@ -812,6 +842,9 @@
   "Firmware files available for generating or flashing devices.": {
     "other": "Firmware files available for generating or flashing devices."
   },
+  "View firmware releases on GitHub": {
+    "other": "View firmware releases on GitHub"
+  },
   "Manage backups and user accounts for this server.": {
     "other": "Manage backups and user accounts for this server."
   },
@@ -880,6 +913,9 @@
   },
   "Admin": {
     "other": "Admin"
+  },
+  "Choose an app to install on this device.": {
+    "other": "Choose an app to install on this device."
   },
   "Choose an app to install on this device, then configure its timing and options.": {
     "other": "Choose an app to install on this device, then configure its timing and options."
@@ -1036,6 +1072,30 @@
   },
   "Show Render Debug": {
     "other": "Show Render Debug"
+  },
+  "Debug": {
+    "other": "Debug"
+  },
+  "Render debug page description": {
+    "other": "View app configuration and pixlet render debug output without opening each app's edit page."
+  },
+  "Render debug output": {
+    "other": "Render debug output"
+  },
+  "Refresh render debug": {
+    "other": "Refresh render debug"
+  },
+  "Failed to refresh debug output.": {
+    "other": "Failed to refresh debug output."
+  },
+  "No render debug output yet.": {
+    "other": "No render debug output yet."
+  },
+  "This device has no apps installed.": {
+    "other": "This device has no apps installed."
+  },
+  "Not rendered yet": {
+    "other": "Not rendered yet"
   },
   "Cancel": {
     "other": "Cancel"
@@ -1285,6 +1345,9 @@
   },
   "Set Schedule": {
     "other": "Set Schedule"
+  },
+  "Clear": {
+    "other": "Clear"
   },
   "Clear Schedule": {
     "other": "Clear Schedule"
@@ -1577,6 +1640,57 @@
   "Dim Start Time": {
     "other": "Dim Start Time"
   },
+  "At a fixed time": {
+    "other": "At a fixed time"
+  },
+  "At sunrise": {
+    "other": "At sunrise"
+  },
+  "At sunset": {
+    "other": "At sunset"
+  },
+  "Today's sunrise": {
+    "other": "Today's sunrise"
+  },
+  "Today's sunset": {
+    "other": "Today's sunset"
+  },
+  "When night mode ends": {
+    "other": "When night mode ends"
+  },
+  "Same as weekdays": {
+    "other": "Same as weekdays"
+  },
+  "minutes after (negative: before)": {
+    "other": "minutes after (negative: before)"
+  },
+  "Limits": {
+    "other": "Limits"
+  },
+  "Not before": {
+    "other": "Not before"
+  },
+  "Not after": {
+    "other": "Not after"
+  },
+  "Night End on Weekends": {
+    "other": "Night End on Weekends"
+  },
+  "Dim End Time": {
+    "other": "Dim End Time"
+  },
+  "Dim End on Weekends": {
+    "other": "Dim End on Weekends"
+  },
+  "By default dim mode ends when night mode ends.": {
+    "other": "By default dim mode ends when night mode ends."
+  },
+  "Weekend ends apply on Saturday and Sunday mornings.": {
+    "other": "Weekend ends apply on Saturday and Sunday mornings."
+  },
+  "Set this device's location to use sunrise and sunset.": {
+    "other": "Set this device's location to use sunrise and sunset."
+  },
   "Leave empty to disable dim mode. Dim mode ends at Night End Time (if set) or 6:00 AM by default.": {
     "other": "Leave empty to disable dim mode. Dim mode ends at Night End Time (if set) or 6:00 AM by default."
   },
@@ -1784,6 +1898,9 @@
   "Username already exists": {
     "other": "Username already exists"
   },
+  "Invalid username.": {
+    "other": "Invalid username. Use letters, numbers and . _ @ + - only, starting with a letter or number."
+  },
   "Invalid username or password": {
     "other": "Invalid username or password"
   },
@@ -1814,12 +1931,6 @@
   "Administrator": {
     "other": "Administrator"
   },
-  "MarkAppBrokenConfirm": {
-    "other": "Mark '{{.AppName}}' as broken? This will add 'broken: true' to its manifest.yaml and prevent it from being installed."
-  },
-  "UnmarkAppBrokenConfirm": {
-    "other": "Unmark '{{.AppName}}' as broken? This will set 'broken: false' in its manifest.yaml and allow it to be installed."
-  },
   "Invalid old password": {
     "other": "Invalid old password"
   },
@@ -1843,6 +1954,9 @@
   },
   "Invalid JSON file": {
     "other": "Invalid JSON file"
+  },
+  "Invalid night or dim mode schedule in file": {
+    "other": "Invalid night or dim mode schedule in file"
   },
   "Import failed. See server logs for details.": {
     "other": "Import failed. See server logs for details."
@@ -1886,14 +2000,41 @@
   "Error parsing config file.": {
     "other": "Error parsing config file."
   },
+  "or": {
+    "other": "or"
+  },
+  "Optional": {
+    "other": "Optional"
+  },
+  "USB flash (recovery, new Wi-Fi, or first-time setup)": {
+    "other": "USB flash (recovery, new Wi-Fi, or first-time setup)"
+  },
+  "USB cable required": {
+    "other": "USB cable required"
+  },
+  "Flash over USB": {
+    "other": "Flash over USB"
+  },
+  "Download a firmware file with your Wi-Fi and server settings, then flash it with a web flasher. Use this for a new device, recovery, or when you must change Wi-Fi or server URL stored on the chip.": {
+    "other": "Download a firmware file with your Wi-Fi and server settings, then flash it with a web flasher. Use this for a new device, recovery, or when you must change Wi-Fi or server URL stored on the chip."
+  },
+  "Advanced: app-only binary for flashing at 0x10000 on devices that already have a bootloader. Most first-time setups should leave this unchecked (full image at 0x0).": {
+    "other": "Advanced: app-only binary for flashing at 0x10000 on devices that already have a bootloader. Most first-time setups should leave this unchecked (full image at 0x0)."
+  },
+  "Update over Wi-Fi (OTA)": {
+    "other": "Update over Wi-Fi (OTA)"
+  },
   "Firmware Update": {
     "other": "Firmware Update"
+  },
+  "Install a new firmware version over the air while the device stays connected to Wi-Fi.": {
+    "other": "Install a new firmware version over the air while the device stays connected to Wi-Fi."
   },
   "Downloaded firmware version": {
     "other": "Downloaded firmware version"
   },
-  "Device Version": {
-    "other": "Device Version"
+  "Version on Device": {
+    "other": "Version on Device"
   },
   "Swap Colors (Fix for some Tidbyt Gen 1 displays)": {
     "other": "Swap Colors (Fix for some Tidbyt Gen 1 displays)"
@@ -2048,8 +2189,8 @@
   "After generating and downloading the firmware file, use one of these web-based flashers:": {
     "other": "After generating and downloading the firmware file, use one of these web-based flashers:"
   },
-  "Check this for OTA-only firmware (app only, flash at 0x10000). Leave unchecked for a full flash binary that includes the bootloader and partition table (flash at 0x0).  To update the firmware on device go to the edit device page and scroll down to the firmware update section.": {
-    "other": "Check this for OTA-only firmware (app only, flash at 0x10000). Leave unchecked for a full flash binary that includes the bootloader and partition table (flash at 0x0).  To update the firmware on device go to the edit device page and scroll down to the firmware update section."
+  "Check this for OTA-only firmware (app only, flash at 0x10000). Leave unchecked for a full flash binary that includes the bootloader and partition table (flash at 0x0). Use the Firmware Update section on this page (or Edit Device → Maintenance) to install updates over the air on an already-flashed device.": {
+    "other": "Check this for OTA-only firmware (app only, flash at 0x10000). Leave unchecked for a full flash binary that includes the bootloader and partition table (flash at 0x0). Use the Firmware Update section on this page (or Edit Device → Maintenance) to install updates over the air on an already-flashed device."
   },
   "Click Connect and select your device's serial port": {
     "other": "Click Connect and select your device's serial port"
@@ -2123,9 +2264,6 @@
   "Enable dim Mode": {
     "other": "Enable dim Mode"
   },
-  "Dim mode ends at Night End Time (if set) or 6:00 AM by default.": {
-    "other": "Dim mode ends at Night End Time (if set) or 6:00 AM by default."
-  },
   "Apply custom filters to the image during dim mode.": {
     "other": "Apply custom filters to the image during dim mode."
   },
@@ -2144,6 +2282,12 @@
   "Plays a short tone on the built-in speaker when the touch button is used. Takes effect immediately.": {
     "other": "Plays a short tone on the built-in speaker when the touch button is used. Takes effect immediately."
   },
+  "Startup Sound": {
+    "other": "Startup Sound"
+  },
+  "Plays a short jingle on boot when the device starts up.": {
+    "other": "Plays a short jingle on boot when the device starts up."
+  },
   "Leave blank to auto-generate": {
     "other": "Leave blank to auto-generate"
   },
@@ -2161,5 +2305,362 @@
   },
   "You are accessing this server via localhost. For proper firmware generation you should use:": {
     "other": "You are accessing this server via localhost. For proper firmware generation you should use:"
+  },
+  "Mute Sounds": {
+    "other": "Mute Sounds"
+  },
+  "Firmware update available": {
+    "other": "Firmware update available"
+  },
+  "Muted": {
+    "other": "Muted"
+  },
+  "Sounds Muted": {
+    "other": "Sounds Muted"
+  },
+  "Mute all sounds": {
+    "other": "Mute all sounds"
+  },
+  "Mute in Night Mode": {
+    "other": "Mute in Night Mode"
+  },
+  "Disable all sound notifications during night mode.": {
+    "other": "Disable all sound notifications during night mode."
+  },
+  "Speaker Volume": {
+    "other": "Speaker Volume"
+  },
+  "Volume": {
+    "other": "Volume"
+  },
+  "Night Mode Volume": {
+    "other": "Night Mode Volume"
+  },
+  "Set playback volume during night mode (0–100%).": {
+    "other": "Set playback volume during night mode (0–100%)."
+  },
+  "Dim Mode Volume": {
+    "other": "Dim Mode Volume"
+  },
+  "Set playback volume during dim mode (0–100%).": {
+    "other": "Set playback volume during dim mode (0–100%)."
+  },
+  "Mute in Dim Mode": {
+    "other": "Mute in Dim Mode"
+  },
+  "Disable all sound notifications during dim mode.": {
+    "other": "Disable all sound notifications during dim mode."
+  },
+  "Set playback volume for sound notifications and chimes (0–100%).": {
+    "other": "Set playback volume for sound notifications and chimes (0–100%)."
+  },
+  "Test Sound": {
+    "other": "Test Sound"
+  },
+  "Play on Device": {
+    "other": "Play on Device"
+  },
+  "Send an instant test chime to verify speaker output and volume levels on this device.": {
+    "other": "Send an instant test chime to verify speaker output and volume levels on this device."
+  },
+  "Sent to device": {
+    "other": "Sent to device"
+  },
+  "Playing...": {
+    "other": "Playing..."
+  },
+  "Number of installs": {
+    "other": "Number of installs"
+  },
+  "Popularity": {
+    "other": "Popularity"
+  },
+  "Automatic Updates": {
+    "other": "Automatic Updates"
+  },
+  "Update Schedule": {
+    "other": "Update Schedule"
+  },
+  "Automatically update system apps every 12 hours": {
+    "other": "Automatically update system apps every 12 hours"
+  },
+  "Automatic updates may change or break apps already installed on your devices.": {
+    "other": "Automatic updates may change or break apps already installed on your devices."
+  },
+  "Failed to save automatic update preference.": {
+    "other": "Failed to save automatic update preference."
+  },
+  "Automatic update preference saved.": {
+    "other": "Automatic update preference saved."
+  },
+  "Saving...": {
+    "other": "Saving..."
+  },
+  "Off": {
+    "other": "Off"
+  },
+  "Paused · NIBLET_CLOUD_URL is empty": {
+    "other": "Paused · NIBLET_CLOUD_URL is empty"
+  },
+  "verified": {
+    "other": "verified"
+  },
+  "You can change this anytime in System Settings.": {
+    "other": "You can change this anytime in System Settings."
+  },
+  "Not now": {
+    "other": "Not now"
+  },
+  "Contribute to community app stats": {
+    "other": "Contribute to community app stats"
+  },
+  "Show stats from Niblet community": {
+    "other": "Share my library apps and device count with the Niblet community"
+  },
+  "Community app stats description": {
+    "other": "Share which library apps you use and a rough device count so others can spot popular apps. No names, settings, or custom apps—managed by Niblet. Change anytime in System Settings."
+  },
+  "Continue": {
+    "other": "Continue"
+  },
+  "Help other Tronbyt/Niblet users discover great apps. Your Tronbyt shares which library apps you use and a rough device count only when they change, plus a tiny weekly check-in. Your name, devices, settings, and custom apps are never included.": {
+    "other": "Help other Tronbyt/Niblet users discover great apps. Your Tronbyt shares which library apps you use and a rough device count only when they change, plus a tiny weekly check-in. Your name, devices, settings, and custom apps are never included."
+  },
+  "Niblet manages the community stats. Your IP address is used only to block spam and isn't saved with your stats, which are removed 30 days after your Tronbyt stops checking in.": {
+    "other": "Niblet manages the community stats. Your IP address is used only to block spam and isn't saved with your stats, which are removed 30 days after your Tronbyt stops checking in."
+  },
+  "Niblet Cloud": {
+    "other": "Niblet Cloud"
+  },
+  "Allow Niblet Cloud connectivity": {
+    "other": "Allow Niblet Cloud connectivity"
+  },
+  "Niblet Cloud connectivity description": {
+    "other": "When enabled, this server may contact Niblet Cloud for public install counts on system apps and, if you opt in below, community app stats. Turn this off to stop all Niblet data gathering without changing NIBLET_CLOUD_URL."
+  },
+  "Niblet Cloud hard disabled description": {
+    "other": "Niblet Cloud is completely disabled because NIBLET_CLOUD_URL is set to an empty string in your environment. This server will not contact Niblet for install counts or community app stats. To enable it, remove NIBLET_CLOUD_URL from your .env and restart the server."
+  },
+  "Paused · Niblet Cloud is turned off in System Settings": {
+    "other": "Paused · Niblet Cloud is turned off in System Settings"
+  },
+  "Community app stats": {
+    "other": "Community app stats"
+  },
+  "Contribute": {
+    "other": "Contribute"
+  },
+  "Turn this off before clearing NIBLET_CLOUD_URL, or your stats will only be removed after 30 days.": {
+    "other": "Turn this off before clearing NIBLET_CLOUD_URL, or your stats will only be removed after 30 days."
+  },
+  "Off · removing your stats": {
+    "other": "Off · removing your stats"
+  },
+  "Couldn't reach Niblet yet · will retry automatically": {
+    "other": "Couldn't reach Niblet yet · will retry automatically"
+  },
+  "Connecting to Niblet…": {
+    "other": "Connecting to Niblet…"
+  },
+  "Contributing · last shared": {
+    "other": "Contributing · last shared"
+  },
+  "Contributing · first update pending": {
+    "other": "Contributing · first update pending"
+  },
+  "Contributing · starts when you add a device": {
+    "other": "Contributing · starts when you add a device"
+  },
+  "What's Changed": {
+    "other": "What's Changed"
+  },
+  "New Contributors": {
+    "other": "New Contributors"
+  },
+  "Full Changelog": {
+    "other": "Full Changelog"
+  },
+  "Release Details": {
+    "other": "Release Details"
+  },
+  "No Changes Provided": {
+    "other": "No Changes Provided"
+  },
+  "Could not load the app's settings.": {
+    "other": "Could not load the app's settings."
+  },
+  "This app field does not support sign-in on this server.": {
+    "other": "This app field does not support sign-in on this server."
+  },
+  "This app declares invalid OAuth endpoints.": {
+    "other": "This app declares invalid OAuth endpoints."
+  },
+  "The selected OAuth client cannot be used with this app.": {
+    "other": "The selected OAuth client cannot be used with this app."
+  },
+  "The sign-in link is invalid or was already used. Please try again.": {
+    "other": "The sign-in link is invalid or was already used. Please try again."
+  },
+  "The sign-in took too long. Please try again.": {
+    "other": "The sign-in took too long. Please try again."
+  },
+  "Sign-in failed.": {
+    "other": "Sign-in failed."
+  },
+  "The app no longer exists.": {
+    "other": "The app no longer exists."
+  },
+  "The OAuth client no longer exists.": {
+    "other": "The OAuth client no longer exists."
+  },
+  "Sign-in failed: the provider did not accept the authorization code.": {
+    "other": "Sign-in failed: the provider did not accept the authorization code."
+  },
+  "Could not save the sign-in.": {
+    "other": "Could not save the sign-in."
+  },
+  "Please fill in the name and client ID.": {
+    "other": "Please fill in the name and client ID."
+  },
+  "Invalid authorization endpoint:": {
+    "other": "Invalid authorization endpoint:"
+  },
+  "Invalid token endpoint:": {
+    "other": "Invalid token endpoint:"
+  },
+  "OAuth client saved.": {
+    "other": "OAuth client saved."
+  },
+  "OAuth client deleted.": {
+    "other": "OAuth client deleted."
+  },
+  "OAuth Clients": {
+    "other": "OAuth Clients"
+  },
+  "Apps that connect to an online account sign in through an OAuth client you register with that service.": {
+    "other": "Apps that connect to an online account sign in through an OAuth client you register with that service."
+  },
+  "Your OAuth Clients": {
+    "other": "Your OAuth Clients"
+  },
+  "An app offers a client only when both of its endpoints match the ones the app declares.": {
+    "other": "An app offers a client only when both of its endpoints match the ones the app declares."
+  },
+  "Shared": {
+    "other": "Shared"
+  },
+  "Owner": {
+    "other": "Owner"
+  },
+  "Authorization endpoint": {
+    "other": "Authorization endpoint"
+  },
+  "Token endpoint": {
+    "other": "Token endpoint"
+  },
+  "Redirect URI": {
+    "other": "Redirect URI"
+  },
+  "Connected apps": {
+    "other": "Connected apps"
+  },
+  "Delete this OAuth client? Apps signed in with it will be disconnected.": {
+    "other": "Delete this OAuth client? Apps signed in with it will be disconnected."
+  },
+  "No OAuth clients yet.": {
+    "other": "No OAuth clients yet."
+  },
+  "Edit OAuth Client": {
+    "other": "Edit OAuth Client"
+  },
+  "New OAuth Client": {
+    "other": "New OAuth Client"
+  },
+  "Register an application with the service, using the redirect URI below, then enter the client ID and secret it gives you.": {
+    "other": "Register an application with the service, using the redirect URI below, then enter the client ID and secret it gives you."
+  },
+  "Many services accept only https redirect URIs. If this one starts with http://, open Tronbyt over HTTPS first.": {
+    "other": "Many services accept only https redirect URIs. If this one starts with http://, open Tronbyt over HTTPS first."
+  },
+  "The client secret is sent only to this token endpoint.": {
+    "other": "The client secret is sent only to this token endpoint."
+  },
+  "Client ID": {
+    "other": "Client ID"
+  },
+  "Client secret": {
+    "other": "Client secret"
+  },
+  "Set. Leave empty to keep it.": {
+    "other": "Set. Leave empty to keep it."
+  },
+  "Leave empty for public clients that use PKCE only.": {
+    "other": "Leave empty for public clients that use PKCE only."
+  },
+  "Sharing": {
+    "other": "Sharing"
+  },
+  "Available to all users of this server": {
+    "other": "Available to all users of this server"
+  },
+  "Each user still signs in with their own account. Only the app registration is shared.": {
+    "other": "Each user still signs in with their own account. Only the app registration is shared."
+  },
+  "This app uses Tidbyt's sign-in, which this server does not support.": {
+    "other": "This app uses Tidbyt's sign-in, which this server does not support."
+  },
+  "The app no longer matches the OAuth client it was connected with. Sign in again.": {
+    "other": "The app no longer matches the OAuth client it was connected with. Sign in again."
+  },
+  "The sign-in has expired or was revoked. Sign in again.": {
+    "other": "The sign-in has expired or was revoked. Sign in again."
+  },
+  "Connected with": {
+    "other": "Connected with"
+  },
+  "Disconnect": {
+    "other": "Disconnect"
+  },
+  "Disconnect this account from the app?": {
+    "other": "Disconnect this account from the app?"
+  },
+  "No OAuth client is set up for this service yet.": {
+    "other": "No OAuth client is set up for this service yet."
+  },
+  "Set up an OAuth client": {
+    "other": "Set up an OAuth client"
+  },
+  "OAuth client": {
+    "other": "OAuth client"
+  },
+  "Sign in": {
+    "other": "Sign in"
+  },
+  "Add another OAuth client": {
+    "other": "Add another OAuth client"
+  },
+  "Up to date": {
+    "other": "Up to date"
+  },
+  "Update available:": {
+    "other": "Update available:"
+  },
+  "Reinstall Selected Firmware": {
+    "other": "Reinstall Selected Firmware"
+  },
+  "Use 0 to re-render every rotation.": {
+    "other": "Use 0 to re-render every rotation."
+  },
+  "Why isn't my app updating?": {
+    "other": "Why isn't my app updating?"
+  },
+  "Re-rendering is not the same as fetching new data.": {
+    "other": "Re-rendering is not the same as fetching new data."
+  },
+  "0 re-renders the app every time it comes up in rotation.": {
+    "other": "0 re-renders the app every time it comes up in rotation."
+  },
+  "Many apps cache the data they fetch from the web for a set time (TTL) chosen by the app's author. Until that cache expires, each re-render might show the same data, even at 0.": {
+    "other": "Many apps cache the data they fetch from the web for a set time (TTL) chosen by the app's author. Until that cache expires, each re-render might show the same data, even at 0."
   }
 }

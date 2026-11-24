@@ -15,13 +15,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"tronbyt-server/internal/apps"
 	"tronbyt-server/internal/config"
 	"tronbyt-server/internal/data"
 	"tronbyt-server/internal/gitutils"
+	"tronbyt-server/internal/providers"
 	"tronbyt-server/internal/version"
 
 	securejoin "github.com/cyphar/filepath-securejoin"
@@ -116,14 +119,21 @@ type CommunityInstallDevice struct {
 
 // TemplateData is a struct to pass data to HTML templates.
 type TemplateData struct {
-	User       *data.User
-	Users      []data.User // For admin view
-	Config     *config.TemplateConfig
-	Flashes    []string
-	Devices    []data.Device   // Filtered devices for rendering
-	AllDevices []DeviceSummary // Lightweight list for "Copy to" dropdown
-	Item       *data.Device    // For single item partials
-	Localizer  *i18n.Localizer
+	ShowUsagePrompt       bool // first-run app usage sharing prompt for admins
+	UsageSharingAvailable bool
+	UsageSharing          UsageSharingStatus
+	NibletCloudConfigured bool // NIBLET_CLOUD_URL is set
+	NibletCloudEnabled    bool // admin allows Niblet Cloud traffic
+	User                  *data.User
+	CustomAppsAllowed     bool        // user may upload apps and configure a custom repo
+	Users                 []data.User // For admin view
+	Config                *config.TemplateConfig
+	Flashes               []string
+	Devices               []data.Device     // Filtered devices for rendering
+	AllDevices            []DeviceSummary   // Lightweight list for "Copy to" dropdown
+	Item                  *data.Device      // For single item partials
+	FirmwareUpdates       map[string]string // Device ID -> newer firmware version available
+	Localizer             *i18n.Localizer
 
 	UpdateAvailable  bool
 	LatestReleaseURL string
@@ -132,19 +142,46 @@ type TemplateData struct {
 	Device            *data.Device
 	SystemApps        []apps.AppMetadata
 	CustomApps        []apps.AppMetadata
+	PublicAppsCatalog bool
+	Providers         []string
 	DeviceTypeChoices []DeviceTypeGroup
 	Form              CreateDeviceFormData
 
 	// Repo Info for Admin/User Settings
-	SystemRepoInfo      *gitutils.RepoInfo
-	UserRepoInfo        *gitutils.RepoInfo
-	GlobalSystemRepoURL string
+	SystemRepoInfo        *gitutils.RepoInfo
+	UserRepoInfo          *gitutils.RepoInfo
+	GlobalSystemRepoURL   string
+	SystemAppsAutoRefresh bool
+
+	// Screeny Provider Settings
+	ScreenyStudioURL   string
+	ScreenyScaleFilter string
+	ScreenyConnected   bool
+	ScreenyPatchCount  int
+	ScreenyStatus      string
+
+	// Awtrix Provider Settings
+	AwtrixURL         string
+	AwtrixScaleFilter string
+	AwtrixLayout      string
+	AwtrixConnected   bool
+	AwtrixAppCount    int
+	AwtrixStatus      string
 
 	// App Config
-	App         *data.App
-	Schema      template.JS
-	AppConfig   map[string]any
-	AppMetadata *apps.AppMetadata
+	App                  *data.App
+	Schema               template.JS
+	AppConfig            map[string]any
+	AppMetadata          *apps.AppMetadata
+	AppCatalogURL        string
+	ExternalAppURL       string
+	ExternalProviderName string
+	IsExternalApp        bool
+	OAuthFields          template.JS // per OAuth2 field: clients and connection state
+
+	// OAuth Clients settings
+	OAuthClients    []oauthClientRow
+	OAuthClientForm oauthClientForm
 
 	// Device Update Extras
 	ColorFilterOptions       []ColorFilterOption
@@ -159,25 +196,42 @@ type TemplateData struct {
 	DefaultBrightnessScale   string
 
 	// Firmware
-	FirmwareBinsAvailable     bool
-	FirmwareAvailable         bool
-	FirmwareVersion           string
-	AvailableFirmwareVersions []string
-	ServerVersion             string
-	CommitHash                string
-	IsAutoLoginActive         bool   // Indicate if single-user auto-login is active
-	UserCount                 int    // Number of users, for registration logic
-	DeleteOnCancel            bool   // Indicate if app should be deleted on cancel
-	URLWarning                string // Warning about localhost in image URL
-	DetectedAccessURL         string // Suggested URL (LAN IP) to use instead of localhost
-	ReadOnly                  bool   // Indicate if the view should be read-only
-	Partial                   string
-	SettingsSection           string
-	InstallAppSlug            string
-	InstallAppPublished       string
-	InstallAppUpdated         string
-	InstallDevices            []CommunityInstallDevice
-	AppsViewerLogin           bool
+	FirmwareBinsAvailable      bool
+	FirmwareAvailable          bool
+	FirmwareVersion            string
+	FirmwareReleasesURL        string
+	AvailableFirmwareVersions  []string
+	FirmwareReleases           map[string]FirmwareReleaseInfo
+	FirmwareVersionSelectID    string // HTML id for OTA version <select>
+	CustomFirmwareFileInputID  string // HTML id for custom OTA file input
+	FirmwareOTAFormID          string // HTML id for the OTA upload form
+	ShowOTAReleaseNotes        bool   // show release notes under the OTA version select
+	FirmwareReleaseNotesPrefix string // DOM id prefix for release notes (e.g. "ota_")
+	FirmwareOTAFullSection     bool   // render OTA block as a top-level settings card
+	FirmwareInstalledVersion   string // version the device last reported ("v" prefix), "" if unknown
+	FirmwareUpToDate           bool   // device runs the newest firmware the server has
+	FirmwareUpdateVersion      string // newer firmware version available for the device, if any
+	ServerVersion              string
+	CommitHash                 string
+	CommitURL                  string
+	Branch                     string
+	ShowBranchTag              bool
+	IsAutoLoginActive          bool   // Indicate if single-user auto-login is active
+	UserCount                  int    // Number of users, for registration logic
+	DeleteOnCancel             bool   // Indicate if app should be deleted on cancel
+	APIBaseURL                 string // External base URL for API example commands
+	URLWarning                 string // Warning about localhost in image URL
+	SunToday                   data.TodaySunEvents
+	SunTodayOK                 bool   // plain sunrise/sunset for the device's local today
+	DetectedAccessURL          string // Suggested URL (LAN IP) to use instead of localhost
+	ReadOnly                   bool   // Indicate if the view should be read-only
+	Partial                    string
+	SettingsSection            string
+	InstallAppSlug             string
+	InstallAppPublished        string
+	InstallAppUpdated          string
+	InstallDevices             []CommunityInstallDevice
+	AppsViewerLogin            bool
 
 	// OIDC Support
 	OIDCEnabled          bool
@@ -189,6 +243,11 @@ type TemplateData struct {
 	OIDCUsernameClaim    string
 	OIDCAdminGroupClaim  string
 	OIDCAdminGroupValue  string
+
+	// Sound Management
+	DefaultSounds []SoundItem
+	CustomSounds  []SoundItem
+	AppSounds     []SoundItem
 }
 
 // CreateDeviceFormData represents the form data for creating a device.
@@ -207,12 +266,13 @@ type CreateDeviceFormData struct {
 	LocationJSON   string
 }
 
+// renderTemplate renders the named HTML template with populated standard and page-specific data.
 func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name string, tmplData TemplateData) {
 	if tmplData.Config == nil {
 		tmplData.Config = &config.TemplateConfig{
 			EnableUserRegistration: s.Config.EnableUserRegistration,
 			SingleUserAutoLogin:    s.Config.SingleUserAutoLogin,
-			SystemAppsAutoRefresh:  s.Config.SystemAppsAutoRefresh,
+			SystemAppsAutoRefresh:  s.isSystemAppsAutoRefreshEnabled(),
 			Production:             s.Config.Production,
 		}
 	}
@@ -222,9 +282,16 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 		tmplData.Localizer = s.getLocalizer(r)
 	}
 
+	if tmplData.APIBaseURL == "" && r != nil {
+		tmplData.APIBaseURL = s.GetBaseURL(r)
+	}
+
 	// Set version
 	tmplData.ServerVersion = version.Version
 	tmplData.CommitHash = version.Commit
+	tmplData.CommitURL = version.CommitURL
+	tmplData.Branch = version.Branch
+	tmplData.ShowBranchTag = version.ShowBranchTag
 
 	// Suggest a LAN URL to replace localhost on login pages
 	if name == "login" && tmplData.DetectedAccessURL == "" {
@@ -249,6 +316,12 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, name str
 			}
 		}
 	}
+
+	tmplData.NibletCloudConfigured = s.isNibletCloudConfigured()
+	tmplData.NibletCloudEnabled = s.isNibletCloudEnabled()
+	tmplData.UsageSharingAvailable = s.isNibletCloudEnabled()
+	tmplData.ShowUsagePrompt = s.shouldPromptUsage(tmplData.User)
+	tmplData.CustomAppsAllowed = s.customAppsAllowed(tmplData.User)
 
 	// Calculate IsAutoLoginActive
 	userCount, err := gorm.G[data.User](s.DB).Count(r.Context(), "*")
@@ -337,7 +410,9 @@ func (s *Server) getDeviceTypeChoices(localizer *i18n.Localizer) []DeviceTypeGro
 		data.DeviceMatrixPortal,
 		data.DeviceMatrixPortalWS,
 		data.DeviceMatrixPortalSquare,
+		data.DeviceMatrixPortalWide,
 		data.DeviceWaveshareS3,
+		data.DeviceWaveshareS3Wide,
 		data.DevicePixoticker,
 		data.DeviceRaspberryPi,
 		data.DeviceRaspberryPiWide,
@@ -426,6 +501,24 @@ func generateSecureToken(length int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b)[:length], nil // Take only requested length
+}
+
+// validUsernameRe allows letters, digits and the punctuation found in email
+// addresses (OIDC usernames are often emails). The first character must be a
+// letter or digit, which rules out "." and "..".
+var validUsernameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$`)
+
+// isValidUsername reports whether a username can be created. Usernames are
+// used as directory names under DataDir/users.
+func isValidUsername(username string) bool {
+	return validUsernameRe.MatchString(username)
+}
+
+// isSinglePathComponent reports whether name is a single, non-empty path
+// component other than "." or "..". It covers usernames stored before
+// isValidUsername existed.
+func isSinglePathComponent(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
 }
 
 // flashAndRedirect adds a flash message and redirects to the specified URL.
@@ -623,7 +716,7 @@ func (s *Server) detectedAccessURL(r *http.Request) string {
 func (s *Server) saveSession(w http.ResponseWriter, r *http.Request, session *sessions.Session) error {
 	// Create a copy of options to modify safely
 	opts := *session.Options
-	opts.Secure = r.URL.Scheme == "https"
+	opts.Secure = requestScheme(r) == "https"
 	session.Options = &opts
 
 	return session.Save(r, w)
@@ -631,6 +724,10 @@ func (s *Server) saveSession(w http.ResponseWriter, r *http.Request, session *se
 
 // ensureDeviceImageDir is a helper to get and ensure the device webp directory exists.
 func (s *Server) ensureDeviceImageDir(deviceID string) (string, error) {
+	// Each device gets its own subdirectory of webp.
+	if !isSinglePathComponent(deviceID) {
+		return "", fmt.Errorf("invalid device ID for webp directory: %q", deviceID)
+	}
 	path, err := securejoin.SecureJoin(filepath.Join(s.DataDir, "webp"), deviceID)
 	if err != nil {
 		return "", fmt.Errorf("failed to securejoin path for device webp directory %s: %w", deviceID, err)
@@ -653,24 +750,81 @@ func (s *Server) ListSystemApps() []apps.AppMetadata {
 }
 
 func (s *Server) RefreshSystemAppsCache() {
-	s.systemAppsCacheMutex.Lock()
-	defer s.systemAppsCacheMutex.Unlock()
-
-	slog.Info("Refreshing system apps cache")
-	apps, err := apps.ListSystemApps(s.DataDir)
-	if err == nil {
-		s.systemAppsCache = apps
-		slog.Info("System apps cache refreshed", "count", len(s.systemAppsCache))
-	} else {
+	if err := s.replaceSystemAppsCache(); err != nil {
 		slog.Error("Failed to refresh system apps cache", "error", err)
 	}
 }
 
+func (s *Server) replaceSystemAppsCache() error {
+	slog.Info("Refreshing system apps cache")
+	refreshedApps, err := apps.ListSystemApps(s.DataDir)
+	if err != nil {
+		s.systemAppsCacheStale.Store(true)
+		return err
+	}
+	s.systemAppsCacheStale.Store(false)
+
+	// Remember which app store commit is installed, for apps that ask
+	// (server.system_apps_commit()). Missing or unreadable repos leave it empty.
+	commit, commitTime, err := gitutils.HeadCommit(filepath.Join(s.DataDir, "system-apps"))
+	if err != nil {
+		slog.Debug("Could not read system apps commit", "error", err)
+		commit, commitTime = "", time.Time{}
+	}
+
+	s.systemAppsCacheMutex.Lock()
+	s.systemAppsCache = refreshedApps
+	s.systemAppsCommit = commit
+	s.systemAppsCommitTime = commitTime
+	count := len(s.systemAppsCache)
+	s.systemAppsCacheMutex.Unlock()
+
+	slog.Info("System apps cache refreshed", "count", count)
+	return nil
+}
+
 // getAppMetadata retrieves metadata for an app path, checking the system cache first,
 // then falling back to reading the manifest.yaml from disk.
-func (s *Server) getAppMetadata(appPath string) *apps.AppMetadata {
+func (s *Server) getAppMetadata(ctx context.Context, owner, appPath string) *apps.AppMetadata {
 	if appPath == "" {
 		return nil
+	}
+
+	if provider, appID, ok := s.parseExternalAppPath(appPath); ok {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		extApps, err := provider.ListApps(listCtx)
+		if err == nil {
+			for _, ext := range extApps {
+				if ext.ID == appID {
+					category := "Visuals"
+					if strings.HasPrefix(ext.ID, "clocks") {
+						category = "Clocks"
+					}
+					manifest := apps.Manifest{
+						ID:                  fmt.Sprintf("%s:%s", provider.Name(), ext.ID),
+						Name:                ext.Name,
+						Summary:             ext.Summary,
+						Desc:                ext.Desc,
+						Author:              ext.Author,
+						FileName:            ext.ID,
+						PackageName:         ext.ID,
+						Supports2x:          ext.Supports2x,
+						Category:            category,
+						Tags:                ext.Tags,
+						Provider:            provider.Name(),
+						RecommendedInterval: 10,
+					}
+					return &apps.AppMetadata{
+						Manifest: manifest,
+						Path:     appPath,
+					}
+				}
+			}
+		}
 	}
 
 	var appMetadata *apps.AppMetadata
@@ -693,32 +847,24 @@ func (s *Server) getAppMetadata(appPath string) *apps.AppMetadata {
 	}
 
 	// Fallback: Check for manifest.yaml in app directory
-	fullPath, err := securejoin.SecureJoin(s.DataDir, appPath)
-	if err == nil {
-		var appDir string
-		info, err := os.Stat(fullPath)
-		if err == nil && info.IsDir() {
-			appDir = fullPath
-		} else {
-			appDir = filepath.ToSlash(filepath.Dir(fullPath))
-		}
-
-		manifestPath := filepath.Join(appDir, "manifest.yaml")
-		if _, err := os.Stat(manifestPath); err == nil {
-			if data, err := os.ReadFile(manifestPath); err == nil {
-				var m apps.Manifest
-				if err := yaml.Unmarshal(data, &m); err == nil {
-					return &apps.AppMetadata{
-						Manifest: m,
-					}
-				} else {
-					slog.Debug("Failed to unmarshal manifest for fallback", "path", manifestPath, "error", err)
-				}
-			}
-		}
+	src, err := s.openAppSource(owner, appPath)
+	if err != nil {
+		return nil
 	}
+	defer func() { _ = src.Close() }()
 
-	return nil
+	data, err := src.Root.ReadFile("manifest.yaml")
+	if err != nil {
+		return nil
+	}
+	var m apps.Manifest
+	if err := yaml.Unmarshal(data, &m); err != nil {
+		slog.Debug("Failed to unmarshal manifest for fallback", "path", appPath, "error", err)
+		return nil
+	}
+	return &apps.AppMetadata{
+		Manifest: m,
+	}
 }
 
 func (s *Server) getSetting(key string) (string, error) {
@@ -737,6 +883,40 @@ func (s *Server) setSetting(key, value string) error {
 	return gorm.G[data.Setting](s.DB, clause.OnConflict{UpdateAll: true}).Create(context.Background(), &setting)
 }
 
+// setSettings saves several settings in one transaction, so they change together.
+func (s *Server) setSettings(values map[string]string) error {
+	settings := make([]data.Setting, 0, len(values))
+	for key, value := range values {
+		settings = append(settings, data.Setting{Key: key, Value: value})
+	}
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		return gorm.G[data.Setting](tx, clause.OnConflict{UpdateAll: true}).CreateInBatches(context.Background(), &settings, len(settings))
+	})
+}
+
+// publicBaseURL returns the admin's https:// URL when it is a public hostname,
+// which hosted servers use to prove their identity.
+func publicBaseURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || (parsed.Port() != "" && parsed.Port() != "443") {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if net.ParseIP(host) != nil || !strings.Contains(host, ".") || host == "localhost" ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localhost") {
+		return ""
+	}
+	return "https://" + host
+}
+
+// localReturnPath accepts only same-site paths, so the form cannot redirect elsewhere.
+func localReturnPath(raw string) string {
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/\\") || strings.ContainsAny(raw, "\r\n") {
+		return "/settings/admin"
+	}
+	return raw
+}
+
 func (s *Server) notifyDashboard(username string, event WSEvent) {
 	data, err := json.Marshal(event)
 	if err != nil {
@@ -751,7 +931,23 @@ func (s *Server) notifyDashboard(username string, event WSEvent) {
 	}
 }
 
+// GetBaseURL constructs the external base URL from the incoming request or server configuration.
 func (s *Server) GetBaseURL(r *http.Request) string {
+	if r == nil {
+		host := s.Config.Host
+		if host == "" {
+			host = "localhost"
+		}
+		if s.Config.Port != "" && s.Config.Port != "80" && s.Config.Port != "443" {
+			host = net.JoinHostPort(host, s.Config.Port)
+		}
+		scheme := "http"
+		if s.Config.SSLKeyFile != "" && s.Config.SSLCertFile != "" {
+			scheme = "https"
+		}
+		return fmt.Sprintf("%s://%s", scheme, host)
+	}
+
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
@@ -769,6 +965,40 @@ func (s *Server) GetBaseURL(r *http.Request) string {
 	}
 
 	return fmt.Sprintf("%s://%s", scheme, host)
+}
+
+// GetDeviceBaseURL resolves the base URL for device communication, normalizing WebSocket URLs to HTTP.
+func (s *Server) GetDeviceBaseURL(device *data.Device) string {
+	if device != nil {
+		if base := deviceURLBase(device.ImgURL); base != "" {
+			return base
+		}
+	}
+	return s.GetBaseURL(nil)
+}
+
+// deviceURLBase returns the scheme and host of a device URL, such as
+// "http://192.168.1.10:8000" for "ws://192.168.1.10:8000/abc/ws", or "" if it
+// isn't a usable URL.
+func deviceURLBase(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	scheme := u.Scheme
+	switch scheme {
+	case "ws":
+		scheme = "http"
+	case "wss":
+		scheme = "https"
+	case "http", "https":
+	default:
+		return ""
+	}
+	return fmt.Sprintf("%s://%s", scheme, u.Host)
 }
 
 func (s *Server) getImageURL(r *http.Request, deviceID string) string {
@@ -877,16 +1107,38 @@ func (s *Server) sendFirmwareSettingsCommand(ctx context.Context, deviceID strin
 	return nil
 }
 
+// otaURLFromCommandPayload extracts an OTA download URL from a device WebSocket command.
+func otaURLFromCommandPayload(payload []byte) (string, bool) {
+	var cmd struct {
+		OTAURL string `json:"ota_url"`
+	}
+	if err := json.Unmarshal(payload, &cmd); err != nil || cmd.OTAURL == "" {
+		return "", false
+	}
+	return cmd.OTAURL, true
+}
+
+// clearPendingOTAIfMatching clears a staged OTA URL only when it matches what was delivered.
+func (s *Server) clearPendingOTAIfMatching(ctx context.Context, device *data.Device, deliveredURL string) {
+	if deliveredURL == "" {
+		return
+	}
+	rows, err := gorm.G[data.Device](s.DB).Where("id = ? AND pending_update_url = ?", device.ID, deliveredURL).Update(ctx, "pending_update_url", "")
+	if err != nil {
+		slog.Error("Failed to clear pending update", "error", err, "device", device.ID)
+		return
+	}
+	if rows > 0 {
+		device.PendingUpdateURL = ""
+	}
+}
+
+// sendPendingHTTPDeviceHeaders injects pending sound, volume, and OTA headers into HTTP device responses.
 func (s *Server) sendPendingHTTPDeviceHeaders(w http.ResponseWriter, ctx context.Context, device *data.Device) {
 	if updateURL := device.PendingUpdateURL; updateURL != "" {
 		slog.Info("Sending OTA update header", "device", device.ID, "url", updateURL)
 		w.Header().Set("Tronbyt-OTA-URL", updateURL)
-
-		if _, err := gorm.G[data.Device](s.DB).Where("id = ?", device.ID).Update(ctx, "pending_update_url", ""); err != nil {
-			slog.Error("Failed to clear pending update", "error", err)
-		} else {
-			device.PendingUpdateURL = ""
-		}
+		s.clearPendingOTAIfMatching(ctx, device, updateURL)
 	}
 
 	if imageURL := device.PendingImageURL; imageURL != "" {
@@ -910,10 +1162,82 @@ func (s *Server) sendPendingHTTPDeviceHeaders(w http.ResponseWriter, ctx context
 			device.PendingReboot = false
 		}
 	}
+
+	if device.PendingSound != "" {
+		if !device.IsMuted() {
+			slog.Info("Sending sound header", "device", device.ID, "sound", device.PendingSound)
+			w.Header().Set("Tronbyt-Sound", device.PendingSound)
+			w.Header().Set("Tronbyt-Volume", strconv.Itoa(device.GetEffectiveVolume()))
+		} else {
+			slog.Debug("Dropping pending sound: device is muted", "device", device.ID)
+		}
+
+		if _, err := gorm.G[data.Device](s.DB).Where("id = ?", device.ID).Update(ctx, "pending_sound", ""); err != nil {
+			slog.Error("Failed to clear pending sound", "error", err)
+		} else {
+			device.PendingSound = ""
+		}
+	}
 }
 
 // orderedAppsPreload defines a GORM preload function to sort associated apps by their 'order' field.
 var orderedAppsPreload = func(db gorm.PreloadBuilder) error {
 	db.Order(clause.OrderByColumn{Column: clause.Column{Name: "order"}, Desc: false})
+	return nil
+}
+
+var validAppIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-]+$`)
+
+// sanitizeAppID ensures an external app ID contains only safe alphanumeric, underscore, or hyphen characters.
+func sanitizeAppID(appID string) (string, error) {
+	if !validAppIDRegex.MatchString(appID) {
+		return "", fmt.Errorf("invalid app ID %q: must contain only alphanumeric characters, underscores, and hyphens", appID)
+	}
+	return appID, nil
+}
+
+// isBlockedMetadataIP returns true if the IP belongs to link-local, AWS IPv6 IMDS, or cloud metadata ranges.
+func isBlockedMetadataIP(ip net.IP) bool {
+	return providers.IsBlockedMetadataIP(ip)
+}
+
+// validateExternalProviderURL ensures provider URLs use HTTP/HTTPS, do not include embedded credentials,
+// and do not point to cloud metadata or link-local addresses.
+func validateExternalProviderURL(rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return errors.New("URL scheme must be http or https")
+	}
+	if parsed.User != nil {
+		return errors.New("URL credentials are not permitted")
+	}
+	host := parsed.Hostname()
+	if host == "" {
+		return errors.New("URL host cannot be empty")
+	}
+
+	// Block AWS / GCP / Azure / Alibaba link-local and cloud metadata IPs
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedMetadataIP(ip) {
+			return errors.New("link-local and cloud metadata IP addresses are not permitted")
+		}
+	} else if strings.EqualFold(host, "instance-data") ||
+		strings.EqualFold(host, "metadata.google.internal") ||
+		strings.EqualFold(host, "metadata.azure.internal") ||
+		strings.EqualFold(host, "metadata.turing.com") {
+		return errors.New("cloud metadata endpoints are not permitted")
+	} else if ips, err := net.LookupIP(host); err == nil {
+		if slices.ContainsFunc(ips, isBlockedMetadataIP) {
+			return errors.New("URL host resolves to a prohibited cloud metadata or link-local address")
+		}
+	}
+
 	return nil
 }

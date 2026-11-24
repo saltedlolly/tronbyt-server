@@ -151,10 +151,14 @@
            class="settings-subnav-link {{ if eq .SettingsSection "content" }}active{{ end }}">{{ t .Localizer "Content and Firmware" }}</a>
         <a href="/settings/account"
            class="settings-subnav-link {{ if eq .SettingsSection "account" }}active{{ end }}">{{ t .Localizer "Account" }}</a>
+        <a href="/settings/oauth"
+           class="settings-subnav-link {{ if eq .SettingsSection "oauth" }}active{{ end }}">{{ t .Localizer "OAuth Clients" }}</a>
         {{ if and .User .User.IsAdmin }}
         <a href="/settings/admin"
            class="settings-subnav-link {{ if eq .SettingsSection "admin" }}active{{ end }}">{{ t .Localizer "Admin" }}</a>
         {{ end }}
+        <a href="/settings/debug"
+           class="settings-subnav-link {{ if eq .SettingsSection "debug" }}active{{ end }}">{{ t .Localizer "Debug" }}</a>
     </nav>
     {{ end }}
     {{- if .Flashes -}}
@@ -165,6 +169,41 @@
     </div>
     {{- end -}}
     {{ block "content" . }}{{ end }}
+    {{ if .ShowUsagePrompt }}
+    <dialog id="usage-sharing-prompt"
+            class="settings-dialog"
+            aria-labelledby="usage-sharing-prompt-title">
+        <form method="post"
+              action="/settings/admin/usage-sharing"
+              class="settings-form">
+            <input type="hidden" name="return_to" value="/">
+            <div class="settings-card-header">
+                <h3 id="usage-sharing-prompt-title">{{ t .Localizer "Community app stats" }}</h3>
+            </div>
+            <p class="settings-help">{{ t .Localizer "Community app stats description" }}</p>
+            <label class="usage-sharing-option">
+                <input class="w3-check"
+                       type="checkbox"
+                       name="contribute"
+                       value="true"
+                       checked>
+                <span><strong>{{ t .Localizer "Show stats from Niblet community" }}</strong></span>
+            </label>
+            <div class="settings-dialog-actions">
+                <button class="w3-button" type="submit" name="consent" value="false">{{ t .Localizer "Not now" }}</button>
+                <button class="w3-button w3-blue" type="submit" name="usage_prompt" value="1">{{ t .Localizer "Continue" }}</button>
+            </div>
+        </form>
+    </dialog>
+    <script>
+      (function () {
+        const prompt = document.getElementById('usage-sharing-prompt');
+        if (!prompt || typeof prompt.showModal !== 'function') return;
+        prompt.querySelector('input[name="return_to"]').value = location.pathname + location.search;
+        prompt.showModal();
+      })();
+    </script>
+    {{ end }}
 </section>
 <hr style="margin-top: 20px; border: none; border-top: 1px solid #333;">
 {{ if .UpdateAvailable }}
@@ -182,11 +221,21 @@
             color: #888;
             text-align: center;
             margin-top: {{ if .UpdateAvailable }}5px{{ else }}20px{{ end }}">
-{{ t .Localizer "Server" }} {{ .ServerVersion }}{{ if .CommitHash }} (<a href="https://github.com/tronbyt/server/tree/{{ .CommitHash }}"
+{{ t .Localizer "Server" }} {{ .ServerVersion }}{{ if and .CommitHash (ne .CommitHash "unknown") }}{{ if .ShowBranchTag }} <a href="{{ if .CommitURL }}{{ .CommitURL }}{{ else }}https://github.com/tronbyt/server/tree/{{ .CommitHash }}{{ end }}"
+    target="_blank"
+    style="color: var(--primary-color);
+           text-decoration: none;
+           font-family: monospace"
+    title="{{ .CommitHash }}">[{{ .Branch }}]({{ substr .CommitHash 0 7 }})</a>{{ else }} (<a href="{{ if .CommitURL }}{{ .CommitURL }}{{ else }}https://github.com/tronbyt/server/tree/{{ .CommitHash }}{{ end }}"
    target="_blank"
    style="color: var(--primary-color);
           text-decoration: none;
-          font-family: monospace">{{ substr .CommitHash 0 7 }}</a>){{ end }}
+          font-family: monospace"
+   title="{{ .CommitHash }}">{{ substr .CommitHash 0 7 }}</a>){{ end }}{{ else if .Branch }} <a href="{{ if .CommitURL }}{{ .CommitURL }}{{ else }}https://github.com/tronbyt/server/tree/{{ .Branch }}{{ end }}"
+    target="_blank"
+    style="color: var(--primary-color);
+           text-decoration: none;
+           font-family: monospace">{{ if .ShowBranchTag }}[{{ .Branch }}]{{ else }}{{ .Branch }}{{ end }}</a>{{ end }}
 </div>
 <script>
   {{ if .User }}

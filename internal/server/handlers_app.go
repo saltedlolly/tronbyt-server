@@ -2,12 +2,14 @@ package server
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"mime/multipart"
@@ -15,7 +17,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -24,46 +28,87 @@ import (
 	"time"
 
 	"tronbyt-server/internal/apps"
+	"tronbyt-server/internal/chunker"
 	"tronbyt-server/internal/config"
 	"tronbyt-server/internal/data"
 	"tronbyt-server/internal/gitutils"
+	"tronbyt-server/internal/providers"
 	"tronbyt-server/internal/renderer"
 
 	securejoin "github.com/cyphar/filepath-securejoin"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// setManifestKey sets key on a manifest.yaml mapping, appending it when absent.
-// Editing the node tree rather than a typed struct is deliberate: a struct round
-// trip writes back only the fields it declares, so every other key in the file -
-// id, name, supports2x, tags, everything - is destroyed on save.
-func setManifestKey(mapping *yaml.Node, key string, value *yaml.Node) {
-	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		if mapping.Content[i].Value == key {
-			mapping.Content[i+1] = value
-			return
-		}
-	}
-	mapping.Content = append(mapping.Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
-}
-
-// manifestScalar builds a scalar node with an explicit tag, so a reason like
-// "true" or "123" stays a string instead of being re-read as another type.
-func manifestScalar(tag, value string) *yaml.Node {
-	return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value}
-}
-
 var packageNameRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
+// handleAddAppGet renders the app catalog page listing system apps, user apps, and external provider apps.
 func (s *Server) handleAddAppGet(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r)
 	device := GetDevice(r)
 
 	systemApps := s.ListSystemApps()
+	// Use cached install counts; browsing never calls Niblet Cloud.
+	s.systemAppsCacheMutex.RLock()
+	for i := range systemApps {
+		if count, ok := s.installCounts[systemApps[i].ID]; ok {
+			systemApps[i].InstallCount = &count
+		}
+	}
+	s.systemAppsCacheMutex.RUnlock()
 	customApps := apps.ListUserApps(s.DataDir, user.Username)
+
+	// External Provider Apps (e.g. Screeny)
+	titleCaser := cases.Title(language.English)
+	providerNames := []string{"Tronbyt"}
+
+	for _, provider := range s.ListExternalProviders() {
+		extApps, err := provider.ListApps(r.Context())
+		if err != nil {
+			slog.Warn("Failed to list external apps", "provider", provider.Name(), "error", err)
+			continue
+		}
+		if len(extApps) > 0 {
+			providerNames = append(providerNames, titleCaser.String(provider.Name()))
+			s.warmExternalAppThumbnails(provider, extApps)
+		}
+		for _, ext := range extApps {
+			if ext.Disabled {
+				continue
+			}
+			category := "Visuals"
+			if strings.HasPrefix(ext.ID, "clocks") {
+				category = "Clocks"
+			}
+			manifest := apps.Manifest{
+				ID:                  fmt.Sprintf("%s:%s", provider.Name(), ext.ID),
+				Name:                ext.Name,
+				Summary:             ext.Summary,
+				Desc:                ext.Desc,
+				Author:              ext.Author,
+				FileName:            ext.ID,
+				PackageName:         ext.ID,
+				Supports2x:          ext.Supports2x,
+				Category:            category,
+				Tags:                ext.Tags,
+				Provider:            provider.Name(),
+				RecommendedInterval: 10,
+			}
+			appMeta := apps.AppMetadata{
+				Manifest: manifest,
+				Path:     fmt.Sprintf("%s:%s", provider.Name(), ext.ID),
+			}
+			systemApps = append(systemApps, appMeta)
+		}
+	}
+
+	var availableProviders []string
+	if len(providerNames) > 1 {
+		availableProviders = providerNames
+	}
 
 	s.markInstalledApps(device, systemApps, customApps)
 
@@ -79,12 +124,14 @@ func (s *Server) handleAddAppGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.renderTemplate(w, r, "addapp", TemplateData{
-		User:           user,
-		Device:         device,
-		SystemApps:     systemApps,
-		CustomApps:     customApps,
-		SystemRepoInfo: systemRepoInfo,
-		Config:         &config.TemplateConfig{Production: s.Config.Production},
+		User:              user,
+		Device:            device,
+		SystemApps:        systemApps,
+		CustomApps:        customApps,
+		Providers:         availableProviders,
+		SystemRepoInfo:    systemRepoInfo,
+		PublicAppsCatalog: apps.UsesPublicAppsCatalog(s.Config.SystemAppsRepo),
+		Config:            &config.TemplateConfig{Production: s.Config.Production},
 	})
 }
 
@@ -93,7 +140,10 @@ func (s *Server) markInstalledApps(device *data.Device, systemApps []apps.AppMet
 	installedNames := make(map[string]bool)
 	installedPaths := make(map[string]bool)
 	for _, da := range device.Apps {
-		installedNames[da.Name] = true
+		isExt := da.Path != nil && s.isExternalAppPath(*da.Path)
+		if !isExt {
+			installedNames[da.Name] = true
+		}
 		if da.Path != nil && *da.Path != "" {
 			p := *da.Path
 			installedPaths[p] = true
@@ -109,6 +159,13 @@ func (s *Server) markInstalledApps(device *data.Device, systemApps []apps.AppMet
 	}
 
 	for i := range systemApps {
+		isExt := systemApps[i].Provider != "" || s.isExternalAppPath(systemApps[i].Path)
+		if isExt {
+			if installedPaths[systemApps[i].Path] {
+				systemApps[i].IsInstalled = true
+			}
+			continue
+		}
 		fullPath := filepath.Join(systemApps[i].Path, systemApps[i].FileName)
 		if installedNames[systemApps[i].ID] || installedNames[systemApps[i].Name] ||
 			installedPaths[systemApps[i].Path] || installedPaths[fullPath] {
@@ -116,6 +173,13 @@ func (s *Server) markInstalledApps(device *data.Device, systemApps []apps.AppMet
 		}
 	}
 	for i := range customApps {
+		isExt := customApps[i].Provider != "" || s.isExternalAppPath(customApps[i].Path)
+		if isExt {
+			if installedPaths[customApps[i].Path] {
+				customApps[i].IsInstalled = true
+			}
+			continue
+		}
 		if installedNames[customApps[i].ID] || installedNames[customApps[i].Name] ||
 			installedPaths[customApps[i].Path] || installedPaths[filepath.ToSlash(filepath.Dir(customApps[i].Path))] {
 			customApps[i].IsInstalled = true
@@ -145,11 +209,7 @@ func (s *Server) handleAddAppPost(w http.ResponseWriter, r *http.Request) {
 			uinterval = val
 		}
 	}
-	// If not set (was -1), default to 10
-	if uinterval == -1 {
-		uinterval = 10
-	}
-	// Ensure uinterval is not negative
+	// If not set (was -1) or negative, default to 10
 	if uinterval < 0 {
 		uinterval = 10
 	}
@@ -366,12 +426,16 @@ func (s *Server) handleCommunityAppInstallPost(w http.ResponseWriter, r *http.Re
 
 func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *data.User, device *data.Device, appName, appPath, notes string, uinterval, displayTime int) {
 
-	// Construct source path
-	realPath, err := securejoin.SecureJoin(s.DataDir, appPath)
-	if err != nil {
-		slog.Warn("Potential path traversal", "path", appPath, "error", err)
-		http.Error(w, "Invalid path", http.StatusBadRequest)
-		return
+	var src *appSource
+	if !s.isExternalAppPath(appPath) {
+		var err error
+		src, err = s.openAppSource(device.Username, appPath)
+		if err != nil {
+			slog.Warn("Invalid app path", "path", appPath, "user", user.Username, "error", err)
+			http.Error(w, "Invalid path", http.StatusBadRequest)
+			return
+		}
+		defer func() { _ = src.Close() }()
 	}
 
 	iname, err := generateUniqueIname(s.DB, device.ID)
@@ -379,6 +443,21 @@ func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *da
 		slog.Error("Failed to generate unique iname", "error", err)
 		http.Error(w, "Could not generate unique iname", http.StatusInternalServerError)
 		return
+	}
+
+	if s.isExternalAppPath(appPath) {
+		_, extAppID, ok := s.parseExternalAppPath(appPath)
+		if !ok {
+			http.Error(w, "Invalid app path", http.StatusBadRequest)
+			return
+		}
+		if _, err := sanitizeAppID(extAppID); err != nil {
+			http.Error(w, "Invalid external app ID", http.StatusBadRequest)
+			return
+		}
+		if meta := s.getAppMetadata(r.Context(), device.Username, appPath); meta != nil && meta.Name != "" {
+			appName = meta.Name
+		}
 	}
 
 	newApp := data.App{
@@ -421,29 +500,23 @@ func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *da
 	}
 
 	// If WebP, copy file and redirect to index
-	isWebP := strings.EqualFold(filepath.Ext(appPath), ".webp")
-	if isWebP {
-		destDir, err := s.ensureDeviceImageDir(device.ID)
+	if src != nil && src.IsWebP() {
+		destRoot, err := s.openDeviceImageRoot(device.ID)
 		if err != nil {
-			slog.Error("Failed to get device webp directory for app copy", "device_id", device.ID, "error", err)
+			slog.Error("Failed to open device webp directory for app copy", "device_id", device.ID, "error", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
-		destPath, err := securejoin.SecureJoin(destDir, fmt.Sprintf("%s-%s.webp", newApp.Name, newApp.Iname))
-		if err != nil {
-			slog.Warn("Path traversal attempt blocked", "error", err)
-			http.Error(w, "Invalid filename", http.StatusBadRequest)
-			return
-		}
+		defer func() { _ = destRoot.Close() }()
 
-		srcFile, err := os.Open(realPath)
+		srcFile, err := src.Root.Open(src.Name)
 		if err == nil {
 			defer func() {
 				if err := srcFile.Close(); err != nil {
 					slog.Error("Failed to close source webp", "error", err)
 				}
 			}()
-			destFile, err := os.Create(destPath)
+			destFile, err := destRoot.Create(appWebpName(&newApp))
 			if err == nil {
 				defer func() {
 					if err := destFile.Close(); err != nil {
@@ -467,7 +540,9 @@ func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *da
 	}
 
 	// Trigger initial render
-	s.possiblyRender(r.Context(), &newApp, device, user)
+	if !s.isExternalAppPath(appPath) {
+		s.possiblyRender(r.Context(), &newApp, device, user)
+	}
 
 	// Notify Dashboard & Device
 	s.notifyDashboard(user.Username, WSEvent{Type: "apps_changed", DeviceID: device.ID})
@@ -479,6 +554,12 @@ func (s *Server) handleAppThumbnail(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "App ID required", http.StatusBadRequest)
+		return
+	}
+
+	// External Provider Thumbnail (e.g. "screeny:clocks-numerals")
+	if provider, appID, ok := s.parseExternalAppPath(id); ok {
+		s.serveExternalAppThumbnail(w, r, provider, appID)
 		return
 	}
 
@@ -545,16 +626,220 @@ func (s *Server) handleAppThumbnail(w http.ResponseWriter, r *http.Request) {
 	// apps.AppMetadata.Path is relative to DataDir
 	// For System Apps: Path=".../clock", Dir(Path)=".../apps", file="clock/preview.webp" -> Join=".../apps/clock/preview.webp" (Correct)
 	// For User Apps: Path=".../app.star", Dir(Path)=".../app", file="preview.webp" -> Join=".../app/preview.webp" (Correct)
-	appDir := filepath.Join(s.DataDir, filepath.ToSlash(filepath.Dir(appMeta.Path)))
+	thumbPath := path.Join(path.Dir(filepath.ToSlash(appMeta.Path)), filepath.ToSlash(file))
 
-	path, err := securejoin.SecureJoin(appDir, file)
+	var owner string
+	if user != nil {
+		owner = user.Username
+	}
+	f, err := s.openAppFile(owner, thumbPath)
 	if err != nil {
-		slog.Warn("Invalid thumbnail path", "error", err, "path", file)
+		slog.Warn("Invalid thumbnail path", "error", err, "path", thumbPath)
+		http.NotFound(w, r)
+		return
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
 		http.NotFound(w, r)
 		return
 	}
 
-	http.ServeFile(w, r, path)
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+const externalAppThumbnailDurationMs = 3000
+
+// ensureCleanPreviewCache ensures the provider's preview cache directory exists and is invalidated when marker version changes.
+func (s *Server) ensureCleanPreviewCache(providerName string) string {
+	cacheDir := filepath.Join(s.DataDir, "cache", "previews", providerName)
+	markerFile := filepath.Join(cacheDir, ".previews_v9")
+	if _, err := os.Stat(markerFile); os.IsNotExist(err) {
+		_ = os.RemoveAll(cacheDir)
+		_ = os.MkdirAll(cacheDir, 0755)
+		_ = os.WriteFile(markerFile, []byte("v9"), 0644)
+
+		var providerApps []data.App
+		if s.DB != nil {
+			providerApps, _ = gorm.G[data.App](s.DB).Where("path LIKE ?", providerName+":%").Find(context.Background())
+			_, _ = gorm.G[data.App](s.DB).Where("path LIKE ?", providerName+":%").
+				Update(context.Background(), "LastRender", time.Time{})
+		}
+
+		for _, app := range providerApps {
+			s.cleanupAppChunks(app.DeviceID, &app)
+		}
+	}
+	return cacheDir
+}
+
+// serveExternalAppThumbnail handles HTTP requests to serve or render thumbnail previews of external apps.
+func (s *Server) serveExternalAppThumbnail(w http.ResponseWriter, r *http.Request, provider providers.ExternalAppProvider, appID string) {
+	safeAppID, err := sanitizeAppID(appID)
+	if err != nil {
+		http.Error(w, "Invalid app ID", http.StatusBadRequest)
+		return
+	}
+	cacheDir := s.ensureCleanPreviewCache(provider.Name())
+	cacheFile, err := securejoin.SecureJoin(cacheDir, safeAppID+".webp")
+	if err != nil {
+		http.Error(w, "Invalid cache file path", http.StatusBadRequest)
+		return
+	}
+
+	forceRefresh := r.URL.Query().Get("refresh") == "true"
+
+	// 1. Serve from disk cache if available and not explicitly refreshing
+	if !forceRefresh {
+		if b, err := os.ReadFile(cacheFile); err == nil && len(b) > 0 {
+			s.serveThumbnailBytes(w, r, b)
+			return
+		}
+	}
+
+	// 2. Render preview chunk on demand using singleflight to deduplicate concurrent requests
+	key := fmt.Sprintf("%s:%s", provider.Name(), safeAppID)
+	val, err, _ := s.thumbnailSingleFlight.Do(key, func() (any, error) {
+		// Re-check disk cache inside singleflight
+		if !forceRefresh {
+			if b, err := os.ReadFile(cacheFile); err == nil && len(b) > 0 {
+				return b, nil
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+
+		req := providers.RenderRequest{
+			AppID:        safeAppID,
+			Width:        64,
+			Height:       32,
+			FPS:          15,
+			DurationMs:   externalAppThumbnailDurationMs, // 3000ms = smooth 3.0s animation
+			MaxChunkSize: 524288,
+		}
+
+		chunks, err := provider.RenderAppChunks(ctx, req)
+		if err != nil || len(chunks) == 0 || len(chunks[0].WebPBytes) == 0 {
+			return nil, fmt.Errorf("rendering external app thumbnail: %w", err)
+		}
+
+		_ = os.MkdirAll(cacheDir, 0755)
+		_ = os.WriteFile(cacheFile, chunks[0].WebPBytes, 0644)
+		return chunks[0].WebPBytes, nil
+	})
+
+	if err != nil {
+		slog.Warn("Failed to render external app thumbnail", "provider", provider.Name(), "app", safeAppID, "error", err)
+		http.NotFound(w, r)
+		return
+	}
+
+	if b, ok := val.([]byte); ok && len(b) > 0 {
+		s.serveThumbnailBytes(w, r, b)
+		return
+	}
+
+	http.NotFound(w, r)
+}
+
+// serveThumbnailBytes writes thumbnail bytes to the HTTP response with ETag and caching headers.
+func (s *Server) serveThumbnailBytes(w http.ResponseWriter, r *http.Request, b []byte) {
+	h := sha256.Sum256(b)
+	etag := fmt.Sprintf("\"%x\"", h[:16])
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "public, max-age=3600, must-revalidate")
+
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	w.Header().Set("Content-Type", "image/webp")
+	_, _ = w.Write(b)
+}
+
+// warmExternalAppThumbnails asynchronously pre-renders thumbnails for discovered external apps.
+func (s *Server) warmExternalAppThumbnails(provider providers.ExternalAppProvider, apps []providers.ExternalAppMeta) {
+	cacheDir := s.ensureCleanPreviewCache(provider.Name())
+	s.backgroundRenders.Go(func() {
+		for _, app := range apps {
+			if app.Disabled {
+				continue
+			}
+			safeAppID, err := sanitizeAppID(app.ID)
+			if err != nil {
+				continue
+			}
+			cacheFile, err := securejoin.SecureJoin(cacheDir, safeAppID+".webp")
+			if err != nil {
+				continue
+			}
+			if _, err := os.Stat(cacheFile); err == nil {
+				continue // already cached
+			}
+			key := fmt.Sprintf("%s:%s", provider.Name(), safeAppID)
+			_, _, _ = s.thumbnailSingleFlight.Do(key, func() (any, error) {
+				if b, err := os.ReadFile(cacheFile); err == nil && len(b) > 0 {
+					return b, nil
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				defer cancel()
+				req := providers.RenderRequest{
+					AppID:        safeAppID,
+					Width:        64,
+					Height:       32,
+					FPS:          15,
+					DurationMs:   externalAppThumbnailDurationMs,
+					MaxChunkSize: 524288,
+				}
+				chunks, err := provider.RenderAppChunks(ctx, req)
+				if err != nil || len(chunks) == 0 || len(chunks[0].WebPBytes) == 0 {
+					return nil, err
+				}
+				_ = os.MkdirAll(cacheDir, 0755)
+				_ = os.WriteFile(cacheFile, chunks[0].WebPBytes, 0644)
+				return chunks[0].WebPBytes, nil
+			})
+		}
+	})
+}
+
+func (s *Server) preheatExternalAppThumbnails() {
+	s.externalProvidersMu.RLock()
+	providersList := make([]providers.ExternalAppProvider, 0, len(s.externalProviders))
+	for _, p := range s.externalProviders {
+		providersList = append(providersList, p)
+	}
+	s.externalProvidersMu.RUnlock()
+
+	for _, provider := range providersList {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		apps, err := provider.ListApps(ctx)
+		cancel()
+		if err != nil {
+			slog.Warn("Failed to list external apps for preview preheating", "provider", provider.Name(), "error", err)
+			continue
+		}
+		s.warmExternalAppThumbnails(provider, apps)
+	}
+}
+
+// handleConfigAppGet renders the app configuration page, injecting the schema and available sounds.
+// isConfigEqual normalizes map types and nil values when comparing incoming config with app.Config.
+func isConfigEqual(a map[string]any, b data.JSONMap) bool {
+	var ma map[string]any
+	if len(a) > 0 {
+		ma = a
+	} else {
+		ma = make(map[string]any)
+	}
+	mb := map[string]any(b)
+	if len(mb) == 0 {
+		mb = make(map[string]any)
+	}
+	return reflect.DeepEqual(ma, mb)
 }
 
 func (s *Server) handleConfigAppGet(w http.ResponseWriter, r *http.Request) {
@@ -570,19 +855,25 @@ func (s *Server) handleConfigAppGet(w http.ResponseWriter, r *http.Request) {
 	// Get Schema
 	var schemaBytes []byte
 	if app.Path != nil && *app.Path != "" {
-		appPath, err := securejoin.SecureJoin(s.DataDir, *app.Path)
-		if err != nil {
-			slog.Error("Failed to resolve app path", "path", *app.Path, "error", err)
-			http.Error(w, "Invalid app path", http.StatusBadRequest)
-			return
+		if provider, appID, ok := s.parseExternalAppPath(*app.Path); ok {
+			var err error
+			ctx := context.WithValue(r.Context(), providers.Supports2xKey, device.Type.Supports2x())
+			schemaBytes, err = provider.GetAppSchema(ctx, appID)
+			if err != nil {
+				slog.Error("Failed to get external app schema", "provider", provider.Name(), "appID", appID, "error", err)
+			}
 		} else {
-			if !strings.HasSuffix(strings.ToLower(appPath), ".webp") {
-				schemaWidth, schemaHeight := device.Type.CanvasSize()
-				schemaBytes, err = renderer.GetSchema(r.Context(), appPath, schemaWidth, schemaHeight, device.Type.Supports2x())
-				if err != nil {
-					slog.Error("Failed to get app schema", "error", err)
-					// Fall through with empty schema
-				}
+			src, err := s.openAppSource(device.Username, *app.Path)
+			if err != nil {
+				slog.Error("Failed to open app source", "path", *app.Path, "error", err)
+				http.Error(w, "Invalid app path", http.StatusBadRequest)
+				return
+			}
+			defer func() { _ = src.Close() }()
+			schemaBytes, err = s.appSchema(r.Context(), device, src)
+			if err != nil {
+				slog.Error("Failed to get app schema", "error", err)
+				// Fall through with empty schema
 			}
 		}
 	}
@@ -592,10 +883,41 @@ func (s *Server) handleConfigAppGet(w http.ResponseWriter, r *http.Request) {
 
 	deleteOnCancel := r.URL.Query().Get("delete_on_cancel") == "true"
 
+	var externalAppURL string
+	var externalProviderName string
+	isExternalApp := app.Path != nil && s.isExternalAppPath(*app.Path)
+	if isExternalApp {
+		if provider, _, ok := s.parseExternalAppPath(*app.Path); ok {
+			if provider.Name() == "screeny" && s.Config.ScreenyStudioURL != "" {
+				externalAppURL = s.Config.ScreenyStudioURL
+				externalProviderName = "Screeny"
+			}
+		}
+	}
+
 	var appMetadata *apps.AppMetadata
 	if app.Path != nil {
-		appMetadata = s.getAppMetadata(*app.Path)
+		appMetadata = s.getAppMetadata(r.Context(), device.Username, *app.Path)
 	}
+
+	appID := app.Name
+	if appMetadata != nil && appMetadata.ID != "" {
+		appID = appMetadata.ID
+	}
+	appSounds := extractAppSounds(schemaBytes, appID)
+
+	var appCatalogURL string
+	publicCatalog := apps.UsesPublicAppsCatalog(s.Config.SystemAppsRepo)
+	if publicCatalog && app.Path != nil && apps.IsSystemCatalogPath(*app.Path) && !app.Pushed {
+		if appMetadata != nil {
+			appCatalogURL = appMetadata.PublicCatalogDetailsURL(true)
+		} else {
+			dir := filepath.Base(filepath.Dir(filepath.ToSlash(*app.Path)))
+			appCatalogURL = apps.CatalogDetailsURL(dir)
+		}
+	}
+
+	customSounds, _ := s.GetCustomSounds()
 
 	s.renderTemplate(w, r, "configapp", TemplateData{
 		User:                     user,
@@ -603,11 +925,94 @@ func (s *Server) handleConfigAppGet(w http.ResponseWriter, r *http.Request) {
 		App:                      app,
 		Schema:                   template.JS(schemaBytes),
 		AppConfig:                app.Config,
+		OAuthFields:              s.oauthFieldViews(r.Context(), user, device, app, schemaBytes),
 		DeleteOnCancel:           deleteOnCancel,
 		ColorFilterOptions:       s.getColorFilterChoices(),
 		ShowFullAnimationOptions: s.getShowFullAnimationChoices(),
 		AppMetadata:              appMetadata,
+		AppCatalogURL:            appCatalogURL,
+		ExternalAppURL:           externalAppURL,
+		ExternalProviderName:     externalProviderName,
+		IsExternalApp:            isExternalApp,
+		DefaultSounds:            GetDefaultSounds(),
+		CustomSounds:             customSounds,
+		AppSounds:                appSounds,
 	})
+}
+
+// extractAppSounds extracts sound metadata declared in Pixlet app schema definitions.
+func extractAppSounds(schemaBytes []byte, appID string) []SoundItem {
+	if len(schemaBytes) == 0 || string(schemaBytes) == "{}" {
+		return nil
+	}
+
+	var schemaData struct {
+		Schema []struct {
+			Type   string `json:"type"`
+			Sounds []struct {
+				ID    string `json:"id"`
+				Title string `json:"title"`
+				Path  string `json:"path"`
+			} `json:"sounds"`
+		} `json:"schema"`
+		Notifications []struct {
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+			Sounds []struct {
+				ID    string `json:"id"`
+				Title string `json:"title"`
+				Path  string `json:"path"`
+			} `json:"sounds"`
+		} `json:"notifications"`
+	}
+
+	if err := json.Unmarshal(schemaBytes, &schemaData); err != nil {
+		return nil
+	}
+
+	var items []SoundItem
+	seen := make(map[string]bool)
+
+	addSound := func(title, path string) {
+		filename := filepath.Base(path)
+		if filename == "" || filename == "." || seen[filename] {
+			return
+		}
+		seen[filename] = true
+
+		name := title
+		if name == "" {
+			name = strings.TrimSuffix(filename, filepath.Ext(filename))
+			if len(name) > 0 {
+				name = strings.ToUpper(name[:1]) + name[1:]
+			}
+		}
+
+		fullID := fmt.Sprintf("app:%s:%s", appID, filename)
+		soundURL := fmt.Sprintf("/sounds/%s/%s", url.PathEscape(appID), url.PathEscape(filename))
+		items = append(items, SoundItem{
+			ID:        fullID,
+			Name:      name,
+			URL:       soundURL,
+			Tone:      MapSoundToTone(filename),
+			IsDefault: false,
+		})
+	}
+
+	for _, field := range schemaData.Schema {
+		if field.Type == "notification" {
+			for _, s := range field.Sounds {
+				addSound(s.Title, s.Path)
+			}
+		}
+	}
+	for _, notif := range schemaData.Notifications {
+		for _, s := range notif.Sounds {
+			addSound(s.Title, s.Path)
+		}
+	}
+
+	return items
 }
 
 // handleAppSchemaGet returns the app's schema JSON (same shape as the schema
@@ -623,42 +1028,56 @@ func (s *Server) handleAppSchemaGet(w http.ResponseWriter, r *http.Request) {
 
 	schemaBytes := []byte("{}")
 	if app.Path != nil && *app.Path != "" {
-		appPath, err := securejoin.SecureJoin(s.DataDir, *app.Path)
-		if err != nil {
-			slog.Error("Failed to resolve app path", "path", *app.Path, "error", err)
-			http.Error(w, "Invalid app path", http.StatusBadRequest)
-			return
-		}
-
-		if !strings.HasSuffix(strings.ToLower(appPath), ".webp") {
-			schemaWidth, schemaHeight := device.Type.CanvasSize()
-			getSchema := func() error {
-				b, err := renderer.GetSchema(r.Context(), appPath, schemaWidth, schemaHeight, device.Type.Supports2x())
-				if err != nil {
-					return err
-				}
-				if len(b) > 0 {
-					schemaBytes = b
-				}
-				return nil
-			}
-
-			// On refresh, bypass the cached http.get responses for this app so
-			// get_schema refetches dropdown data from origin. The cache key
-			// prefix mirrors pixlet's: "httpcache:<app id>:" where the app id is
-			// the base name of the applet path (see runtime/httpcache.go).
-			if r.URL.Query().Get("refresh") == "true" && s.SchemaCache != nil {
-				prefix := fmt.Sprintf("httpcache:%s:", filepath.Base(appPath))
-				err = s.SchemaCache.WithBypass(prefix, getSchema)
-			} else {
-				err = getSchema()
-			}
+		if provider, appID, ok := s.parseExternalAppPath(*app.Path); ok {
+			ctx := context.WithValue(r.Context(), providers.Supports2xKey, device.Type.Supports2x())
+			b, err := provider.GetAppSchema(ctx, appID)
 			if err != nil {
-				// Return an error so the client keeps the currently-rendered
-				// options instead of replacing them with an empty form.
-				slog.Error("Failed to get app schema", "error", err)
+				slog.Error("Failed to get external app schema", "provider", provider.Name(), "appID", appID, "error", err)
 				http.Error(w, "Failed to load schema", http.StatusBadGateway)
 				return
+			}
+			if len(b) > 0 {
+				schemaBytes = b
+			}
+		} else {
+			src, err := s.openAppSource(device.Username, *app.Path)
+			if err != nil {
+				slog.Error("Failed to open app source", "path", *app.Path, "error", err)
+				http.Error(w, "Invalid app path", http.StatusBadRequest)
+				return
+			}
+			defer func() { _ = src.Close() }()
+
+			if !src.IsWebP() {
+				schemaWidth, schemaHeight := device.Type.CanvasSize()
+				getSchema := func() error {
+					b, err := renderer.GetSchema(r.Context(), src.Root, src.Name, schemaWidth, schemaHeight, device.Type.Supports2x(), s.hostInfo(device))
+					if err != nil {
+						return err
+					}
+					if len(b) > 0 {
+						schemaBytes = b
+					}
+					return nil
+				}
+
+				// On refresh, bypass the cached http.get responses for this app so
+				// get_schema refetches dropdown data from origin. The cache key
+				// prefix mirrors pixlet's: "httpcache:<app id>:" where the app id is
+				// the base name of the applet path (see runtime/httpcache.go).
+				if r.URL.Query().Get("refresh") == "true" && s.SchemaCache != nil {
+					prefix := fmt.Sprintf("httpcache:%s:", src.Name)
+					err = s.SchemaCache.WithBypass(prefix, getSchema)
+				} else {
+					err = getSchema()
+				}
+				if err != nil {
+					// Return an error so the client keeps the currently-rendered
+					// options instead of replacing them with an empty form.
+					slog.Error("Failed to get app schema", "error", err)
+					http.Error(w, "Failed to load schema", http.StatusBadGateway)
+					return
+				}
 			}
 		}
 	}
@@ -668,6 +1087,7 @@ func (s *Server) handleAppSchemaGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleConfigAppPost processes app configuration updates including scheduling, display time, and notification sounds.
 func (s *Server) handleConfigAppPost(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r)
 	device := GetDevice(r)
@@ -675,15 +1095,17 @@ func (s *Server) handleConfigAppPost(w http.ResponseWriter, r *http.Request) {
 
 	// Parse JSON body
 	var payload struct {
-		Enabled             bool           `json:"enabled"`
-		AutoPin             bool           `json:"autopin"`
-		UInterval           int            `json:"uinterval"`
-		DisplayTime         int            `json:"display_time"`
-		Notes               string         `json:"notes"`
-		Config              map[string]any `json:"config"`
-		UseCustomRecurrence bool           `json:"use_custom_recurrence"`
-		ColorFilter         string         `json:"color_filter"`
-		ShowFullAnimation   string         `json:"show_full_animation"`
+		Enabled                  bool           `json:"enabled"`
+		AutoPin                  bool           `json:"autopin"`
+		UInterval                int            `json:"uinterval"`
+		DisplayTime              int            `json:"display_time"`
+		Notes                    string         `json:"notes"`
+		Config                   map[string]any `json:"config"`
+		UseCustomRecurrence      bool           `json:"use_custom_recurrence"`
+		ColorFilter              string         `json:"color_filter"`
+		ShowFullAnimation        string         `json:"show_full_animation"`
+		NotificationSound        string         `json:"notification_sound"`
+		NotificationSoundTrigger string         `json:"notification_sound_trigger"`
 
 		StartTime string   `json:"start_time"`
 		EndTime   string   `json:"end_time"`
@@ -704,6 +1126,9 @@ func (s *Server) handleConfigAppPost(w http.ResponseWriter, r *http.Request) {
 	// Update App
 	app.Enabled = payload.Enabled
 	app.AutoPin = payload.AutoPin
+	if payload.UInterval < 0 {
+		payload.UInterval = 10
+	}
 	app.UInterval = payload.UInterval
 	app.DisplayTime = payload.DisplayTime
 	app.Notes = payload.Notes
@@ -769,6 +1194,33 @@ func (s *Server) handleConfigAppPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	cleanSound := strings.TrimSpace(payload.NotificationSound)
+	if cleanSound != "" && cleanSound != "none" {
+		app.NotificationSound = &cleanSound
+	} else {
+		app.NotificationSound = nil
+	}
+
+	if app.NotificationSound == nil {
+		app.NotificationSoundTrigger = ""
+	} else if payload.NotificationSoundTrigger == "on_change" || payload.NotificationSoundTrigger == "app_request" {
+		app.NotificationSoundTrigger = payload.NotificationSoundTrigger
+	} else {
+		app.NotificationSoundTrigger = "every_display"
+	}
+
+	// Invalidate chunk cache and current device chunk playback for this app
+	s.invalidateAppChunks(device.ID, app.Iname)
+	s.deviceChunkMu.Lock()
+	if s.deviceCurrentChunkApp[device.ID] == app.Iname {
+		delete(s.deviceCurrentChunkApp, device.ID)
+		delete(s.deviceChunkIndices, device.ID)
+	}
+	s.deviceChunkMu.Unlock()
+
+	// Force render by resetting LastRender before saving to DB
+	app.LastRender = time.Time{}
+
 	// Save to DB
 	if err := s.DB.Save(app).Error; err != nil {
 		slog.Error("Failed to save app config", "error", err)
@@ -777,12 +1229,32 @@ func (s *Server) handleConfigAppPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Trigger Render
-	// Force render by resetting LastRender
-	app.LastRender = time.Time{}
-	s.possiblyRender(r.Context(), app, device, user)
+	if app.Path != nil && s.isExternalAppPath(*app.Path) {
+		appKey := fmt.Sprintf("%s:%s", device.ID, app.Iname)
+		s.inFlightRendersMu.Lock()
+		if s.renderPending == nil {
+			s.renderPending = make(map[string]bool)
+		}
+		if _, inFlight := s.inFlightRenders[appKey]; inFlight {
+			s.renderPending[appKey] = true
+		}
+		s.inFlightRendersMu.Unlock()
 
-	// Notify Dashboard & Device
-	s.notifyDashboard(user.Username, WSEvent{Type: "apps_changed", DeviceID: device.ID})
+		appCopy := *app
+		devCopy := *device
+		userCopy := *user
+		s.backgroundRenders.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			s.possiblyRender(ctx, &appCopy, &devCopy, &userCopy)
+			s.notifyDashboard(userCopy.Username, WSEvent{Type: "apps_changed", DeviceID: devCopy.ID})
+			s.notifyDashboard(userCopy.Username, WSEvent{Type: "image_updated", DeviceID: devCopy.ID})
+		})
+	} else {
+		s.possiblyRender(r.Context(), app, device, user)
+		s.notifyDashboard(user.Username, WSEvent{Type: "apps_changed", DeviceID: device.ID})
+		s.notifyDashboard(user.Username, WSEvent{Type: "image_updated", DeviceID: device.ID})
+	}
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -808,23 +1280,26 @@ func (s *Server) handleSchemaHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "App path not set", http.StatusBadRequest)
 		return
 	}
-	appPath, err := securejoin.SecureJoin(s.DataDir, *app.Path)
+	src, err := s.openAppSource(device.Username, *app.Path)
 	if err != nil {
-		slog.Error("Failed to resolve app path", "path", *app.Path, "error", err)
+		slog.Error("Failed to open app source", "path", *app.Path, "error", err)
 		http.Error(w, "Invalid app path", http.StatusBadRequest)
 		return
 	}
+	defer func() { _ = src.Close() }()
 
 	// Call Handler
 	handlerWidth, handlerHeight := device.Type.CanvasSize()
 	result, err := renderer.CallSchemaHandler(
 		r.Context(),
-		appPath,
+		src.Root,
+		src.Name,
 		payload.Config,
 		handlerWidth, handlerHeight,
 		device.Type.Supports2x(),
 		handler,
-		payload.Param)
+		payload.Param,
+		s.hostInfo(device))
 	if err != nil {
 		slog.Error("Schema handler failed", "handler", handler, "error", err)
 		http.Error(w, "Schema handler failed", http.StatusInternalServerError)
@@ -841,19 +1316,35 @@ func (s *Server) handleCurrentApp(w http.ResponseWriter, r *http.Request) {
 	// The device and user are already in context due to RequireLogin and RequireDevice
 	device := GetDevice(r)
 
-	imgData, _, err := s.GetCurrentAppImage(r.Context(), device)
+	imgData, app, err := s.GetCurrentAppImage(r.Context(), device)
 	if err != nil {
 		s.sendDefaultImage(w, r, device)
 		return
 	}
 
-	w.Header().Set("Content-Type", "image/webp")
+	// For apps with multi-chunk animations, serve the full animation to the browser if available
+	if app != nil {
+		if fullBytes, err := s.readDeviceImage(device.ID, appFullWebpName(app)); err == nil && len(fullBytes) > 0 {
+			imgData = fullBytes
+		}
+	}
+
+	h := sha256.Sum256(imgData)
+	etag := fmt.Sprintf("\"%x\"", h[:16])
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-cache")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	w.Header().Set("Content-Type", "image/webp")
 	if _, err := w.Write(imgData); err != nil {
 		slog.Error("Failed to write current app image", "error", err)
 	}
 }
 
+// handleRenderConfigPreview renders or serves an on-the-fly preview of an app with the requested configuration.
 func (s *Server) handleRenderConfigPreview(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
@@ -862,22 +1353,8 @@ func (s *Server) handleRenderConfigPreview(w http.ResponseWriter, r *http.Reques
 
 	// For pushed apps, skip rendering and serve the existing image directly
 	if app.Pushed {
-		webpDir, err := s.ensureDeviceImageDir(id)
-		if err != nil {
-			slog.Error("Failed to get device webp directory for config preview", "device_id", id, "error", err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
 		if app.Path != nil && strings.HasPrefix(*app.Path, "pushed:") {
-			installationID := strings.TrimPrefix(*app.Path, "pushed:")
-			path, err := securejoin.SecureJoin(filepath.Join(webpDir, "pushed"), installationID+".webp")
-			if err != nil {
-				slog.Error("Failed to resolve pushed image path", "error", err)
-				s.sendDefaultImage(w, r, device)
-				return
-			}
-			if _, err := os.Stat(path); err == nil {
-				http.ServeFile(w, r, path)
+			if s.serveDeviceImage(w, r, id, appWebpName(app)) {
 				return
 			}
 		}
@@ -899,14 +1376,79 @@ func (s *Server) handleRenderConfigPreview(w http.ResponseWriter, r *http.Reques
 			http.Error(w, "App path not set", http.StatusBadRequest)
 			return
 		}
-		appPath, err := securejoin.SecureJoin(s.DataDir, *app.Path)
-		if err != nil {
-			slog.Error("Failed to resolve app path", "path", *app.Path, "error", err)
-			http.Error(w, "Invalid app path", http.StatusBadRequest)
+
+		if provider, appID, ok := s.parseExternalAppPath(*app.Path); ok {
+			safeAppID, err := sanitizeAppID(appID)
+			if err != nil {
+				http.Error(w, "Invalid external app ID", http.StatusBadRequest)
+				return
+			}
+			// If the app has already been rendered with this exact saved config, serve existing full-dwell preview
+			if !app.LastRender.IsZero() && isConfigEqual(configData, app.Config) {
+				if b, err := s.readDeviceImage(device.ID, appFullWebpName(app)); err == nil && len(b) > 0 {
+					w.Header().Set("Content-Type", "image/webp")
+					w.Header().Set("Cache-Control", "no-cache")
+					_, _ = w.Write(b)
+					return
+				}
+			}
+			width, height := device.Type.CanvasSize()
+			if device.Type.Supports2x() {
+				width *= 2
+				height *= 2
+			}
+			fps := s.getExternalProviderFPS(provider)
+			dwellSecs := 10
+			if device != nil {
+				dwellSecs = device.GetEffectiveDwellTime(app)
+			}
+			if dwellSecs <= 0 {
+				dwellSecs = 10
+			}
+			previewDurationMs := min(max(dwellSecs*1000, 5000), 60000)
+			req := providers.RenderRequest{
+				AppID:        safeAppID,
+				Width:        width,
+				Height:       height,
+				FPS:          fps,
+				DurationMs:   previewDurationMs,
+				MaxChunkSize: 0, // Unchunked for full browser preview
+				Timezone:     device.GetTimezone(),
+				Config:       configData,
+			}
+			renderTimeout := max(30*time.Second, time.Duration(previewDurationMs)*time.Millisecond+15*time.Second)
+			ctx, cancel := context.WithTimeout(r.Context(), renderTimeout)
+			defer cancel()
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(renderTimeout))
+
+			chunks, err := provider.RenderAppChunks(ctx, req)
+			if err != nil || len(chunks) == 0 {
+				slog.Error("Preview render failed for external app", "provider", provider.Name(), "app", safeAppID, "error", err)
+				http.Error(w, "Render failed", http.StatusInternalServerError)
+				return
+			}
+
+			w.Header().Set("Content-Type", "image/webp")
+			w.Header().Set("Cache-Control", "no-cache")
+			previewBytes := chunks[0].WebPBytes
+			if len(chunks[0].FullWebPBytes) > 0 {
+				previewBytes = chunks[0].FullWebPBytes
+			}
+			if _, err := w.Write(previewBytes); err != nil {
+				slog.Error("Failed to write image bytes for render config preview", "error", err)
+			}
 			return
 		}
 
-		imgBytes, _, err := s.RenderApp(r.Context(), device, app, appPath, configData)
+		src, err := s.openAppSource(device.Username, *app.Path)
+		if err != nil {
+			slog.Error("Failed to open app source", "path", *app.Path, "error", err)
+			http.Error(w, "Invalid app path", http.StatusBadRequest)
+			return
+		}
+		defer func() { _ = src.Close() }()
+
+		imgBytes, _, err := s.RenderApp(r.Context(), device, app, src, configData)
 		if err != nil {
 			slog.Error("Preview render failed", "error", err)
 			http.Error(w, "Render failed", http.StatusInternalServerError)
@@ -921,43 +1463,88 @@ func (s *Server) handleRenderConfigPreview(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Fallback to serving existing file
-	webpDir, err := s.ensureDeviceImageDir(id)
-	if err != nil {
-		slog.Error("Failed to get device webp directory for config preview", "device_id", id, "error", err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+	if app.Path != nil && s.isExternalAppPath(*app.Path) {
+		provider, appID, ok := s.parseExternalAppPath(*app.Path)
+		if ok {
+			safeAppID, err := sanitizeAppID(appID)
+			if err != nil {
+				http.Error(w, "Invalid external app ID", http.StatusBadRequest)
+				return
+			}
+			fullName := appFullWebpName(app)
+			if b, err := s.readDeviceImage(device.ID, fullName); err == nil && len(b) > 0 {
+				s.serveThumbnailBytes(w, r, b)
+				return
+			}
+
+			// If existing in-memory chunks have FullWebPBytes, serve it directly
+			if existing := s.getAppChunks(device.ID, app); len(existing) > 0 && len(existing[0].FullWebPBytes) > 0 {
+				s.serveThumbnailBytes(w, r, existing[0].FullWebPBytes)
+				return
+			}
+
+			// Render on-demand with saved app.Config for the full dwell time window
+			width, height := device.Type.CanvasSize()
+			if device.Type.Supports2x() {
+				width *= 2
+				height *= 2
+			}
+			fps := s.getExternalProviderFPS(provider)
+			dwellSecs := 10
+			if device != nil {
+				dwellSecs = device.GetEffectiveDwellTime(app)
+			}
+			if dwellSecs <= 0 {
+				dwellSecs = 10
+			}
+			previewDurationMs := min(max(dwellSecs*1000, 5000), 60000)
+			req := providers.RenderRequest{
+				AppID:        safeAppID,
+				Width:        width,
+				Height:       height,
+				FPS:          fps,
+				DurationMs:   previewDurationMs,
+				MaxChunkSize: 0, // Unchunked for full browser preview
+				Timezone:     device.GetTimezone(),
+				Config:       app.Config,
+			}
+			renderTimeout := max(30*time.Second, time.Duration(previewDurationMs)*time.Millisecond+15*time.Second)
+			ctx, cancel := context.WithTimeout(r.Context(), renderTimeout)
+			defer cancel()
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(renderTimeout))
+
+			chunks, err := provider.RenderAppChunks(ctx, req)
+			if err == nil && len(chunks) > 0 {
+				previewBytes := chunks[0].WebPBytes
+				if len(chunks[0].FullWebPBytes) > 0 {
+					previewBytes = chunks[0].FullWebPBytes
+				}
+				if webpRoot, err := s.openDeviceImageRoot(device.ID); err == nil {
+					_ = webpRoot.WriteFile(fullName, previewBytes, 0644)
+					_ = webpRoot.Close()
+				}
+				s.serveThumbnailBytes(w, r, previewBytes)
+				return
+			}
+		}
+		s.sendDefaultImage(w, r, device)
 		return
 	}
 
-	// For pushed apps, look up by installationID (stored in path as "pushed:{installationID}")
-	if app.Pushed && app.Path != nil && strings.HasPrefix(*app.Path, "pushed:") {
-		installationID := strings.TrimPrefix(*app.Path, "pushed:")
-		path, err := securejoin.SecureJoin(filepath.Join(webpDir, "pushed"), installationID+".webp")
-		if err != nil {
-			slog.Error("Failed to resolve pushed image path", "error", err)
-			s.sendDefaultImage(w, r, device)
-			return
-		}
-		if _, err := os.Stat(path); err == nil {
-			http.ServeFile(w, r, path)
+	// Fallback to serving existing file. For pushed apps, appWebpName looks up
+	// by installationID (stored in path as "pushed:{installationID}").
+	if app.Pushed && s.serveDeviceImage(w, r, id, appWebpName(app)) {
+		return
+	}
+
+	// Standard app preview - prefer full unchunked animation for browser preview if available,
+	// then the primary image, then the pushed subdirectory with iname as fallback.
+	for _, name := range []string{appFullWebpName(app), appImageBase(app) + ".webp", pushedWebpName(app.Iname)} {
+		if s.serveDeviceImage(w, r, id, name) {
 			return
 		}
 	}
-
-	// Standard app preview
-	filename := fmt.Sprintf("%s-%s.webp", app.Name, app.Iname)
-	path := filepath.Join(webpDir, filename)
-
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		// Try pushed subdirectory with iname as fallback
-		path = filepath.Join(webpDir, "pushed", app.Iname+".webp")
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			s.sendDefaultImage(w, r, device)
-			return
-		}
-	}
-
-	http.ServeFile(w, r, path)
+	s.sendDefaultImage(w, r, device)
 }
 
 func (s *Server) handlePushPreview(w http.ResponseWriter, r *http.Request) {
@@ -966,22 +1553,10 @@ func (s *Server) handlePushPreview(w http.ResponseWriter, r *http.Request) {
 
 	// For pushed apps, serve the existing image directly without rendering
 	if app.Pushed && app.Path != nil && strings.HasPrefix(*app.Path, "pushed:") {
-		installationID := strings.TrimPrefix(*app.Path, "pushed:")
-		webpDir, err := s.ensureDeviceImageDir(device.ID)
+		pushedImageName := appWebpName(app)
+		imgBytes, err := s.readDeviceImage(device.ID, pushedImageName)
 		if err != nil {
-			slog.Error("Failed to get device webp directory for push preview", "device_id", device.ID, "error", err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		pushedImagePath, err := securejoin.SecureJoin(filepath.Join(webpDir, "pushed"), installationID+".webp")
-		if err != nil {
-			slog.Error("Failed to resolve pushed image path", "error", err)
-			http.Error(w, "Image not found", http.StatusNotFound)
-			return
-		}
-		imgBytes, err := os.ReadFile(pushedImagePath)
-		if err != nil {
-			slog.Error("Failed to read pushed image for preview", "path", pushedImagePath, "error", err)
+			slog.Error("Failed to read pushed image for preview", "device_id", device.ID, "name", pushedImageName, "error", err)
 			http.Error(w, "Image not found", http.StatusNotFound)
 			return
 		}
@@ -1006,14 +1581,85 @@ func (s *Server) handlePushPreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "App path not set", http.StatusBadRequest)
 		return
 	}
-	appPath, err := securejoin.SecureJoin(s.DataDir, *app.Path)
+
+	if provider, appID, ok := s.parseExternalAppPath(*app.Path); ok {
+		width, height := device.Type.CanvasSize()
+		fps := s.getExternalProviderFPS(provider)
+		maxChunkSize := s.GetMaxChunkSizeForDevice(device)
+		previewConfig := app.Config
+		if configBody != nil {
+			previewConfig = configBody
+		}
+		dwellSecs := 5
+		if device != nil {
+			dwellSecs = device.GetEffectiveDwellTime(app)
+		}
+		if dwellSecs <= 0 {
+			dwellSecs = 5
+		}
+		previewDurationMs := min(max(dwellSecs*1000, 5000), 60000)
+		maxChunkDurationMs := s.GetMaxChunkDurationForDevice(device)
+		req := providers.RenderRequest{
+			AppID:              appID,
+			Width:              width,
+			Height:             height,
+			FPS:                fps,
+			DurationMs:         previewDurationMs,
+			MaxChunkSize:       maxChunkSize,
+			MaxChunkDurationMs: maxChunkDurationMs,
+			Timezone:           device.GetTimezone(),
+			Config:             previewConfig,
+		}
+		chunks, err := provider.RenderAppChunks(r.Context(), req)
+		if err != nil || len(chunks) == 0 {
+			slog.Error("Preview render failed for external app", "provider", provider.Name(), "app", appID, "error", err)
+			http.Error(w, "Render failed", http.StatusInternalServerError)
+			return
+		}
+
+		isSavedConfig := configBody == nil || isConfigEqual(configBody, app.Config)
+		if isSavedConfig {
+			// Save app chunks to disk and cache so _full.webp exists for browser preview,
+			// and chunk_*.webp exist for hardware playback.
+			if err := s.saveAppChunks(device.ID, app, chunks); err != nil {
+				slog.Error("Failed to save app chunks on push preview", "device", device.ID, "app", app.Iname, "error", err)
+			}
+
+			// If multi-chunk and device is polling HTTP /next, set active chunk sequence
+			if len(chunks) > 1 {
+				s.deviceChunkMu.Lock()
+				s.deviceCurrentChunkApp[device.ID] = app.Iname
+				s.deviceChunkIndices[device.ID] = 0
+				s.deviceChunkMu.Unlock()
+			}
+		}
+
+		// Single-chunk or draft preview fallback for HTTP device polling
+		primaryBytes := chunks[0].WebPBytes
+		if len(chunks[0].FullWebPBytes) > 0 && len(chunks[0].FullWebPBytes) <= maxChunkSize {
+			primaryBytes = chunks[0].FullWebPBytes
+		}
+		if err := s.savePushedImage(device.ID, app.Iname, "", primaryBytes); err != nil {
+			slog.Warn("Failed to save pushed fallback image", "error", err)
+		}
+
+		// Stream preview to WebSocket device
+		s.Broadcaster.Notify(device.ID, DevicePreviewMessage{
+			App:    app,
+			Chunks: chunks,
+		})
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	src, err := s.openAppSource(device.Username, *app.Path)
 	if err != nil {
-		slog.Error("Failed to resolve app path", "path", *app.Path, "error", err)
+		slog.Error("Failed to open app source", "path", *app.Path, "error", err)
 		http.Error(w, "Invalid app path", http.StatusBadRequest)
 		return
 	}
+	defer func() { _ = src.Close() }()
 
-	imgBytes, messages, err := s.RenderApp(r.Context(), device, app, appPath, configBody)
+	imgBytes, messages, err := s.RenderApp(r.Context(), device, app, src, configBody)
 	if err != nil {
 		slog.Error("Preview render failed", "error", err)
 		http.Error(w, "Render failed", http.StatusInternalServerError)
@@ -1021,6 +1667,31 @@ func (s *Server) handlePushPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, msg := range messages {
 		slog.Debug("Preview render message", "message", msg)
+	}
+
+	// If animation exceeds hardware chunk size budget, partition into chunks for preview
+	maxChunkSize := s.GetMaxChunkSizeForDevice(device)
+	if maxChunkSize > 0 && len(imgBytes) > maxChunkSize {
+		maxChunkDurationMs := s.GetMaxChunkDurationForDevice(device)
+		dwellSecs := 5
+		if device != nil {
+			dwellSecs = device.GetEffectiveDwellTime(app)
+		}
+		chunks, chunkErr := chunker.SplitWebPBytesIntoChunks(imgBytes, maxChunkSize, maxChunkDurationMs, dwellSecs*1000)
+		if chunkErr == nil && len(chunks) > 1 {
+			// Save chunk 0 as the ephemeral push image (safely fits within device buffer limit)
+			if err := s.savePushedImage(device.ID, app.Iname, "", chunks[0].WebPBytes); err != nil {
+				http.Error(w, "Failed to push preview", http.StatusInternalServerError)
+				return
+			}
+
+			s.Broadcaster.Notify(device.ID, DevicePreviewMessage{
+				App:    app,
+				Chunks: chunks,
+			})
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 	}
 
 	// Push preview image to device (ephemeral)
@@ -1055,6 +1726,9 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Delete App
+		if err := deleteOAuthTokensForApp(r.Context(), tx, app); err != nil {
+			return err
+		}
 		if _, err := gorm.G[data.App](tx).Where("id = ?", app.ID).Delete(r.Context()); err != nil {
 			return err
 		}
@@ -1068,18 +1742,24 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Clean up webp (outside transaction, as file system ops can't be rolled back easily)
-	webpDir, err := s.ensureDeviceImageDir(device.ID)
+	webpRoot, err := s.openDeviceImageRoot(device.ID)
 	if err != nil {
-		slog.Error("Failed to get device webp directory for app delete cleanup", "device_id", device.ID, "error", err)
+		slog.Error("Failed to open device webp directory for app delete cleanup", "device_id", device.ID, "error", err)
 		// Don't error out the request if file cleanup fails, but log it
 	} else {
-		matches, _ := filepath.Glob(filepath.Join(webpDir, fmt.Sprintf("*-%s.webp", app.Iname)))
-		for _, match := range matches {
-			if err := os.Remove(match); err != nil {
-				slog.Error("Failed to remove app webp file", "path", match, "error", err)
-			}
-		}
+		removeAppWebps(webpRoot, app.Iname)
+		_ = webpRoot.Close()
+		s.cleanupAppChunks(device.ID, app)
 	}
+
+	// Invalidate chunk cache and current device chunk playback for this app
+	s.invalidateAppChunks(device.ID, app.Iname)
+	s.deviceChunkMu.Lock()
+	if s.deviceCurrentChunkApp[device.ID] == app.Iname {
+		delete(s.deviceCurrentChunkApp, device.ID)
+		delete(s.deviceChunkIndices, device.ID)
+	}
+	s.deviceChunkMu.Unlock()
 
 	// Notify Dashboard
 	// We need the user to notify. GetUser(r) gets it from context.
@@ -1395,9 +2075,9 @@ func (s *Server) handleUploadAppPost(w http.ResponseWriter, r *http.Request) {
 	appName := strings.TrimSuffix(filename, ext)
 
 	userAppsDir := filepath.Join(s.DataDir, "users", user.Username, "apps")
-	appDir, err := securejoin.SecureJoin(userAppsDir, appName)
+	appDir, err := userAppDir(userAppsDir, appName)
 	if err != nil {
-		slog.Warn("Path traversal attempt blocked", "error", err)
+		slog.Warn("Rejected upload with invalid app name", "filename", filename, "error", err)
 		http.Error(w, "Invalid app name", http.StatusBadRequest)
 		return
 	}
@@ -1440,7 +2120,7 @@ func (s *Server) handleUploadAppPost(w http.ResponseWriter, r *http.Request) {
 
 	switch ext {
 	case ".star":
-		imgBytes, _, err := s.RenderApp(r.Context(), device, nil, dstPath, nil)
+		imgBytes, _, err := s.renderAppAtPath(r.Context(), device, dstPath)
 
 		if err == nil && len(imgBytes) > 0 {
 			previewPath := filepath.Join(previewDir, fmt.Sprintf("%s.webp", appName))
@@ -1453,6 +2133,23 @@ func (s *Server) handleUploadAppPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, fmt.Sprintf("/devices/%s/addapp", device.ID), http.StatusSeeOther)
+}
+
+// userAppDir returns the directory for one uploaded app inside userAppsDir.
+// The app name must be non-empty, must not start with a dot, and must
+// resolve to a subdirectory of userAppsDir.
+func userAppDir(userAppsDir, appName string) (string, error) {
+	if strings.TrimSpace(appName) == "" || strings.HasPrefix(appName, ".") {
+		return "", fmt.Errorf("invalid app name %q", appName)
+	}
+	appDir, err := securejoin.SecureJoin(userAppsDir, appName)
+	if err != nil {
+		return "", err
+	}
+	if appDir == filepath.Clean(userAppsDir) {
+		return "", fmt.Errorf("app name %q resolves to the apps directory", appName)
+	}
+	return appDir, nil
 }
 
 func (s *Server) parseManifest(tempExtractDir string) (string, error) {
@@ -1529,9 +2226,9 @@ func (s *Server) handleZipUpload(w http.ResponseWriter, r *http.Request, user *d
 	}
 
 	// Re-calculate appDir with potentially new appName
-	appDir, err := securejoin.SecureJoin(userAppsDir, appName)
+	appDir, err := userAppDir(userAppsDir, appName)
 	if err != nil {
-		slog.Warn("Path traversal attempt blocked", "error", err)
+		slog.Warn("Rejected zip upload with invalid app name", "app_name", appName, "error", err)
 		return err
 	}
 
@@ -1586,7 +2283,7 @@ func (s *Server) generatePreview(ctx context.Context, device *data.Device, appDi
 		}
 	} else {
 		// If no webp, try to render the app directory
-		imgBytes, _, err := s.RenderApp(ctx, device, nil, appDir, nil)
+		imgBytes, _, err := s.renderAppAtPath(ctx, device, appDir)
 		if err == nil && len(imgBytes) > 0 {
 			if err := os.WriteFile(previewPath, imgBytes, 0644); err != nil {
 				slog.Error("Failed to write preview image", "error", err)
@@ -1742,100 +2439,6 @@ func (s *Server) handleDeleteUpload(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, fmt.Sprintf("/devices/%s/addapp", id), http.StatusSeeOther)
 }
 
-func (s *Server) handleMarkAppBroken(w http.ResponseWriter, r *http.Request) {
-	s.updateAppBrokenStatus(w, r, true)
-}
-
-func (s *Server) handleUnmarkAppBroken(w http.ResponseWriter, r *http.Request) {
-	s.updateAppBrokenStatus(w, r, false)
-}
-
-func (s *Server) updateAppBrokenStatus(w http.ResponseWriter, r *http.Request, broken bool) {
-	if s.Config.Production {
-		http.Error(w, "Not allowed in production mode", http.StatusForbidden)
-		return
-	}
-
-	appName := r.URL.Query().Get("app_name")
-	packageName := r.URL.Query().Get("package_name")
-
-	if appName == "" {
-		http.Error(w, "App name is required", http.StatusBadRequest)
-		return
-	}
-
-	appID := appName
-	if packageName != "" && packageName != "None" {
-		appID = packageName
-	}
-
-	appsDir := filepath.Join(s.DataDir, "system-apps", "apps")
-	manifestPath, err := securejoin.SecureJoin(appsDir, filepath.Join(appID, "manifest.yaml"))
-	if err != nil {
-		slog.Warn("Path traversal attempt blocked", "error", err)
-		http.Error(w, "Invalid app ID", http.StatusBadRequest)
-		return
-	}
-
-	manifestData, err := os.ReadFile(manifestPath)
-	if err != nil {
-		slog.Error("Failed to read manifest.yaml", "path", manifestPath, "error", err)
-		http.Error(w, "Failed to read manifest", http.StatusInternalServerError)
-		return
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(manifestData, &doc); err != nil {
-		slog.Error("Failed to unmarshal manifest.yaml", "path", manifestPath, "error", err)
-		http.Error(w, "Failed to parse manifest", http.StatusInternalServerError)
-		return
-	}
-	mapping := &doc
-	if mapping.Kind == yaml.DocumentNode && len(mapping.Content) > 0 {
-		mapping = mapping.Content[0]
-	}
-	if mapping.Kind != yaml.MappingNode {
-		slog.Error("manifest.yaml is not a mapping", "path", manifestPath)
-		http.Error(w, "Failed to parse manifest", http.StatusInternalServerError)
-		return
-	}
-
-	reason := ""
-	if broken {
-		reason = r.URL.Query().Get("broken_reason")
-		if reason == "" {
-			reason = "Marked broken by user"
-		}
-	}
-	setManifestKey(mapping, "broken", manifestScalar("!!bool", strconv.FormatBool(broken)))
-	setManifestKey(mapping, "brokenReason", manifestScalar("!!str", reason))
-
-	var buf bytes.Buffer
-	encoder := yaml.NewEncoder(&buf)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(&doc); err != nil {
-		slog.Error("Failed to marshal updated manifest.yaml", "error", err)
-		http.Error(w, "Failed to update manifest", http.StatusInternalServerError)
-		return
-	}
-	if err := encoder.Close(); err != nil {
-		slog.Error("Failed to finalise updated manifest.yaml", "error", err)
-		http.Error(w, "Failed to update manifest", http.StatusInternalServerError)
-		return
-	}
-	updatedManifestData := buf.Bytes()
-
-	if err := os.WriteFile(manifestPath, updatedManifestData, 0644); err != nil {
-		slog.Error("Failed to write updated manifest.yaml", "path", manifestPath, "error", err)
-		http.Error(w, "Failed to save manifest", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(map[string]bool{"success": true}); err != nil {
-		slog.Error("Failed to write JSON success response", "error", err)
-	}
-}
-
 func (s *Server) performAppDuplication(ctx context.Context, user *data.User, sourceDevice *data.Device, originalApp *data.App, targetDevice *data.Device, targetAppIname string, insertAfter bool) error {
 	newIname, err := generateUniqueIname(s.DB, targetDevice.ID)
 	if err != nil {
@@ -1849,6 +2452,7 @@ func (s *Server) performAppDuplication(ctx context.Context, user *data.User, sou
 	duplicatedApp.LastRender = time.Time{}
 	duplicatedApp.Order = 0 // Will be set later
 	duplicatedApp.AutoPin = false
+	duplicatedApp.LastSoundRequestID = "" // the copy hasn't played any app-requested sound yet
 
 	if originalApp.Config != nil {
 		newConfig := make(data.JSONMap)
@@ -1920,32 +2524,27 @@ func (s *Server) performAppDuplication(ctx context.Context, user *data.User, sou
 
 	// Pushed App Image Copying
 	if originalApp.Pushed {
-		sourceWebpDir, err := s.ensureDeviceImageDir(sourceDevice.ID)
-		if err != nil {
-			slog.Error("Failed to get source device webp directory for duplication", "error", err)
-		} else {
-			targetWebpDir, err := s.ensureDeviceImageDir(targetDevice.ID)
-			if err != nil {
-				slog.Error("Failed to get target device webp directory for duplication", "error", err)
-			} else {
-				sourceWebpPath := filepath.Join(sourceWebpDir, "pushed", fmt.Sprintf("%s.webp", originalApp.Iname))
-				targetPushedWebpDir := filepath.Join(targetWebpDir, "pushed")
-				if err := os.MkdirAll(targetPushedWebpDir, 0755); err != nil {
-					slog.Error("Failed to create target pushed webp directory", "path", targetPushedWebpDir, "error", err)
-				}
-				targetWebpPath := filepath.Join(targetPushedWebpDir, fmt.Sprintf("%s.webp", newIname))
-
-				if _, err := os.Stat(sourceWebpPath); err == nil {
-					if err := copyFile(sourceWebpPath, targetWebpPath); err != nil {
-						slog.Error("Failed to copy pushed image", "source", sourceWebpPath, "target", targetWebpPath, "error", err)
-					}
-				} else if !os.IsNotExist(err) {
-					slog.Error("Failed to stat source pushed image", "path", sourceWebpPath, "error", err)
-				}
+		sourceName := pushedWebpName(originalApp.Iname)
+		if b, err := s.readDeviceImage(sourceDevice.ID, sourceName); err == nil {
+			if err := s.writeDeviceImage(targetDevice.ID, pushedWebpName(newIname), b); err != nil {
+				slog.Error("Failed to copy pushed image", "source", sourceName, "target_device", targetDevice.ID, "error", err)
 			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			slog.Error("Failed to read source pushed image", "device_id", sourceDevice.ID, "name", sourceName, "error", err)
 		}
 	}
-	s.possiblyRender(ctx, &duplicatedApp, targetDevice, user)
+	if duplicatedApp.Path != nil && s.isExternalAppPath(*duplicatedApp.Path) {
+		appCopy := duplicatedApp
+		devCopy := *targetDevice
+		userCopy := *user
+		s.backgroundRenders.Go(func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			s.possiblyRender(bgCtx, &appCopy, &devCopy, &userCopy)
+		})
+	} else {
+		s.possiblyRender(ctx, &duplicatedApp, targetDevice, user)
+	}
 
 	return nil
 }

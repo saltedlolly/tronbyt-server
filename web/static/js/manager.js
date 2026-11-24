@@ -7,6 +7,11 @@ try {
 } catch (e) {
   console.error('Failed to read sort preference from localStorage:', e);
 }
+// Each app group remembers its own sort. System apps keep the original key so
+// existing saved preferences carry over.
+function sortStorageKey(searchId) {
+  return searchId === 'system_search' ? SORT_TYPE_STORAGE_KEY : `${SORT_TYPE_STORAGE_KEY}_${searchId}`;
+}
 let hideInstalled = false;
 let showBroken = false;
 let isProcessing = false;
@@ -97,6 +102,34 @@ function updateInterval(deviceId, interval) {
         console.log('interval updated successfully to', interval);
       }
     })
+}
+
+function updateVolumeValue(deviceId, volume) {
+  const el = document.getElementById(`volumeValue-${deviceId}`);
+  if (el) el.innerText = volume + '%';
+  const slider = document.getElementById(`volume-${deviceId}`);
+  if (slider && slider.value !== String(volume)) slider.value = volume;
+}
+
+// Function to send volume to the server only when the slider is released
+function updateVolume(deviceId, volume) {
+  const formData = new URLSearchParams();
+  formData.append('volume', volume);
+
+  fetch(`/devices/${deviceId}/update_volume`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: formData.toString()
+  })
+    .then(response => {
+      if (!response.ok) {
+        console.error('Failed to update volume');
+      } else {
+        console.log('Volume updated successfully to', volume);
+      }
+    })
     .catch((error) => {
       console.error('Unexpected error:', error);
     });
@@ -163,6 +196,38 @@ function setDimModeOverride(deviceId, active, input) {
         input.disabled = false;
       }
       alert(error.message || 'Failed to update dim mode');
+    });
+}
+
+function setMute(deviceId, muted, input) {
+  const formData = new URLSearchParams();
+  formData.append('muted', muted);
+
+  if (input) {
+    input.disabled = true;
+  }
+
+  fetch(`/devices/${deviceId}/set_mute`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: formData.toString()
+  })
+    .then(async response => {
+      if (!response.ok) {
+        const message = await response.text();
+        throw new Error(message || 'Failed to update mute state');
+      }
+      window.location.reload();
+    })
+    .catch((error) => {
+      console.error('Unexpected error:', error);
+      if (input) {
+        input.checked = !muted;
+        input.disabled = false;
+      }
+      alert(error.message || 'Failed to update mute state');
     });
 }
 
@@ -587,10 +652,14 @@ function filterByCategory() {
   applyFilters();
 }
 
+function filterByProvider() {
+  applyFilters();
+}
+
 function sortApps(searchId) {
   sortType = document.getElementById('sort_' + searchId).value;
   try {
-    localStorage.setItem(SORT_TYPE_STORAGE_KEY, sortType);
+    localStorage.setItem(sortStorageKey(searchId), sortType);
   } catch (e) {
     console.error('Failed to save sort preference to localStorage:', e);
   }
@@ -630,6 +699,12 @@ function sortItems(items, sortTypeParam = null) {
     const updatedB = b.getAttribute('data-updated') || '';
 
     switch (currentSortType) {
+      case 'installs': {
+        // Apps without a count sort after every counted app.
+        const installsA = Number(a.getAttribute('data-installs') || -1);
+        const installsB = Number(b.getAttribute('data-installs') || -1);
+        return installsB - installsA || nameA.localeCompare(nameB);
+      }
       case 'alphabetical':
         return nameA.localeCompare(nameB);
       case 'rev-alphabetical':
@@ -694,6 +769,9 @@ function applyFilters() {
         const categorySelect = document.getElementById('category_' + searchId);
         const currentCategory = categorySelect ? categorySelect.value : '';
 
+        const providerSelect = document.getElementById('provider_' + searchId);
+        const currentProvider = providerSelect ? providerSelect.value.toLowerCase().trim() : '';
+
         // Get all app items from the grid
         const allItems = Array.from(grid.getElementsByClassName('app-item'));
 
@@ -706,6 +784,7 @@ function applyFilters() {
           const summary = (item.querySelector('p')?.textContent || '').toLowerCase();
           const tags = (item.getAttribute('data-tags') || '').toLowerCase().split(',');
           const category = (item.getAttribute('data-category') || '').toLowerCase();
+          const provider = (item.getAttribute('data-provider') || 'tronbyt').toLowerCase();
 
           // Apply search filter (search name, summary, tags, and author if search begins with @)
           if (currentSearchFilter) {
@@ -722,6 +801,11 @@ function applyFilters() {
 
           // Apply category filter
           if (currentCategory && category !== currentCategory) {
+            return false;
+          }
+
+          // Apply provider filter
+          if (currentProvider && provider !== currentProvider) {
             return false;
           }
 
@@ -866,8 +950,11 @@ function setupVirtualScrolling() {
     // Initially hide items beyond the first page only for system sort and large lists
     if (items && items.length > ITEMS_PER_PAGE) {
       // Check if we should apply virtual scrolling initially
-      const shouldApplyVirtualScrolling = sortType === 'system' ||
-        (document.getElementById('system_search') && !document.getElementById('system_search').value.trim());
+      const searchId = grid.id.replace('_app_grid', '_search');
+      const sortSelect = document.getElementById('sort_' + searchId);
+      const searchInput = document.getElementById(searchId);
+      const shouldApplyVirtualScrolling = (sortSelect ? sortSelect.value : 'system') === 'system' ||
+        (searchInput && !searchInput.value.trim());
 
       if (shouldApplyVirtualScrolling) {
         items.forEach((item, index) => {
@@ -1513,70 +1600,6 @@ function toggleDeviceInfo(button) {
   }
 }
 
-// Function to mark app as broken (development mode only)
-function markAppAsBroken(appName, packageName, event) {
-  event.stopPropagation();
-  event.preventDefault();
-
-  if (!confirm("Mark '" + appName + "' as broken? This will add 'broken: true' to its manifest.yaml and prevent it from being installed.")) {
-    return;
-  }
-
-  let url = "/mark_app_broken?app_name=" + encodeURIComponent(appName);
-  if (packageName && packageName !== 'None' && packageName !== '') {
-    url += "&package_name=" + encodeURIComponent(packageName);
-  }
-
-  fetch(url, {
-    method: 'POST'
-  })
-    .then(response => response.json())
-    .then(data => {
-      if (data.success) {
-        alert("App marked as broken successfully!");
-        location.reload();
-      } else {
-        alert("Error: " + data.message);
-      }
-    })
-    .catch(error => {
-      console.error('Error:', error);
-      alert("Failed to mark app as broken");
-    });
-}
-
-// Function to unmark app as broken (development mode only)
-function unmarkAppAsBroken(appName, packageName, event) {
-  event.stopPropagation();
-  event.preventDefault();
-
-  if (!confirm("Unmark '" + appName + "' as broken? This will set 'broken: false' in its manifest.yaml and allow it to be installed.")) {
-    return;
-  }
-
-  let url = "/unmark_app_broken?app_name=" + encodeURIComponent(appName);
-  if (packageName && packageName !== 'None' && packageName !== '') {
-    url += "&package_name=" + encodeURIComponent(packageName);
-  }
-
-  fetch(url, {
-    method: 'POST'
-  })
-    .then(response => response.json())
-    .then(data => {
-      if (data.success) {
-        alert("App unmarked successfully!");
-        location.reload();
-      } else {
-        alert("Error: " + data.message);
-      }
-    })
-    .catch(error => {
-      console.error('Error:', error);
-      alert("Failed to unmark app");
-    });
-}
-
 function initializeViewToggles() {
   // Restore saved preferences for all devices
   const appLists = document.querySelectorAll('[id^="appsList-"]');
@@ -1725,26 +1748,30 @@ function switchToCollapsedView(deviceId) {
   saveDevicePreferences(deviceId, prefs);
 }
 
-// Populate category dropdowns with unique categories from all app items
+// Populate each category dropdown with the categories of the apps in its own group
 function populateCategoryDropdowns() {
   const categorySelects = document.querySelectorAll('select[id^="category_"]');
   if (categorySelects.length === 0) return;
 
-  // Collect all unique categories from app items
-  const categories = new Set();
-  const appItems = document.querySelectorAll('.app-item');
-  appItems.forEach(item => {
-    const category = item.getAttribute('data-category');
-    if (category) {
-      categories.add(category);
-    }
-  });
-
-  // Sort categories alphabetically
-  const sortedCategories = Array.from(categories).sort();
-
-  // Populate each category dropdown (skip the first "All Categories" option)
   categorySelects.forEach(select => {
+    // Collect unique categories from this group's app items only
+    const group = select.closest('.app-group') || document;
+    const categories = new Set();
+    group.querySelectorAll('.app-item').forEach(item => {
+      const category = item.getAttribute('data-category');
+      if (category) {
+        categories.add(category);
+      }
+    });
+    const sortedCategories = Array.from(categories).sort();
+
+    // A group with no categorized apps (e.g. custom apps without manifests)
+    // gets no category control at all.
+    const control = select.closest('.category-control');
+    if (control) {
+      control.style.display = sortedCategories.length ? '' : 'none';
+    }
+
     // Remove existing options except the first one
     while (select.options.length > 1) {
       select.remove(1);
@@ -1762,15 +1789,15 @@ function populateCategoryDropdowns() {
 
 // Initialize drag and drop for all app cards when page loads
 document.addEventListener('DOMContentLoaded', function () {
-  // Initialize sorting dropdowns from localStorage
+  // Initialize each sorting dropdown from its own saved preference
   try {
-    const savedSortType = localStorage.getItem(SORT_TYPE_STORAGE_KEY);
-    if (savedSortType) {
-      const sortSelects = document.querySelectorAll('select[id^="sort_"]');
-      sortSelects.forEach(select => {
+    document.querySelectorAll('select[id^="sort_"]').forEach(select => {
+      const savedSortType = localStorage.getItem(sortStorageKey(select.id.replace('sort_', '')));
+      // Skip values this dropdown doesn't offer (e.g. Popularity on custom apps)
+      if (savedSortType && Array.from(select.options).some(o => o.value === savedSortType)) {
         select.value = savedSortType;
-      });
-    }
+      }
+    });
   } catch (e) {
     console.error('Failed to read sort preference from localStorage:', e);
   }
@@ -1845,6 +1872,13 @@ document.addEventListener('DOMContentLoaded', function () {
           if (msg.payload.interval !== undefined) {
             updateIntervalValue(msg.device_id, msg.payload.interval);
           }
+          if (msg.payload.volume !== undefined) {
+            updateVolumeValue(msg.device_id, msg.payload.volume);
+          }
+          if (msg.payload.muted !== undefined) {
+            const muteCb = document.getElementById(`mute-toggle-${msg.device_id}`);
+            if (muteCb) muteCb.checked = Boolean(msg.payload.muted);
+          }
         }
       } else if (msg.type === 'image_updated' && msg.device_id) {
         console.log('Image updated for device', msg.device_id);
@@ -1887,6 +1921,7 @@ document.addEventListener('DOMContentLoaded', function () {
       if (!appItem) return;
 
       if (e.target.closest('.delete-upload-btn')) return;
+      if (e.target.closest('.app-catalog-info-btn')) return;
 
       // Don't allow clicking on broken apps
       if (appItem.classList.contains('broken-app')) {
@@ -1896,12 +1931,13 @@ document.addEventListener('DOMContentLoaded', function () {
       document.querySelectorAll('.app-item').forEach(i => i.classList.remove('selected'));
       appItem.classList.add('selected');
 
-      document.getElementById('selected_app').value = appItem.getAttribute('data-value');
+      document.getElementById('selected_app').value = appItem.getAttribute('data-name') || appItem.getAttribute('data-value');
       document.getElementById('selected_app_path').value = appItem.getAttribute('data-path');
 
       const recInterval = appItem.getAttribute('data-recommended-interval');
-      if (recInterval) {
-        document.getElementById('uinterval').value = recInterval;
+      const recInt = parseInt(recInterval, 10);
+      if (!isNaN(recInt) && recInt > 0) {
+        document.getElementById('uinterval').value = recInt;
       } else {
         document.getElementById('uinterval').value = 10;
       }
@@ -1946,13 +1982,30 @@ function triggerOTA(deviceId, confirmMessage) {
   }
 }
 
+// Label the OTA install button "Reinstall" while the selected version is the
+// one the device already runs.
+function updateOTAInstallLabel(select) {
+  const button = document.querySelector(`[data-ota-install-for="${select.id}"]`);
+  const label = button && button.querySelector('.ota-install-label');
+  if (!label) return;
+  // Release tags may or may not start with "v"; compare without it.
+  const bare = (v) => (v || '').replace(/^v/, '');
+  const installed = bare(select.dataset.installedVersion);
+  label.textContent =
+    installed && bare(select.value) === installed
+      ? button.dataset.reinstallLabel
+      : button.dataset.installLabel;
+}
+
 function triggerOTAWithVersion(deviceId, confirmMessage) {
   if (confirm(confirmMessage)) {
     const form = document.createElement('form');
     form.method = 'POST';
     form.action = `/devices/${deviceId}/ota`;
 
-    const select = document.getElementById('firmware_version_select');
+    const select =
+      document.getElementById('ota_firmware_version_select') ||
+      document.getElementById('firmware_version_select');
     if (select) {
         const versionInput = document.createElement('input');
         versionInput.type = 'hidden';

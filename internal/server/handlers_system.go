@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -63,36 +65,86 @@ func (s *Server) checkForUpdates(ctx context.Context) {
 	}
 }
 
-func (s *Server) autoRefreshSystemRepo() {
-	if !s.Config.SystemAppsAutoRefresh {
+const (
+	systemAppsAutoRefreshInterval   = scheduledCheckInterval
+	systemAppsAutoRefreshSettingKey = "system_apps_auto_refresh"
+)
+
+func (s *Server) autoRefreshSystemRepo(ctx context.Context) {
+	runEvery(ctx, systemAppsAutoRefreshInterval, func() {
+		s.refreshSystemAppsIfEnabled(s.refreshSystemRepoIfChanged)
+	})
+}
+
+func (s *Server) refreshSystemAppsIfEnabled(refresh func() error) {
+	if !s.systemAppsAutoRefresh.Load() {
 		return
 	}
 
-	slog.Info("Scheduled system apps auto-refresh enabled (every 12h)")
-
-	ticker := time.NewTicker(12 * time.Hour)
-	defer ticker.Stop()
-	for range ticker.C {
-		if !s.Config.SystemAppsAutoRefresh {
-			slog.Info("System apps auto-refresh disabled, stopping ticker")
-			return
-		}
-		slog.Info("Performing scheduled system apps refresh")
-		if err := s.refreshSystemRepo(); err != nil {
-			slog.Error("Scheduled refresh of system repo failed", "error", err)
-		}
+	slog.Info("Performing scheduled system apps refresh")
+	if err := refresh(); err != nil {
+		slog.Error("Scheduled refresh of system repo failed", "error", err)
 	}
 }
 
-func (s *Server) refreshSystemRepo() error {
-	repoURL := s.Config.SystemAppsRepo
-	appsPath := filepath.Join(s.DataDir, "system-apps")
-	if err := gitutils.EnsureRepo(appsPath, repoURL, s.Config.GitHubToken, true, s.Config.MaxRepoSize()); err != nil {
-		return err
-	}
+func (s *Server) isSystemAppsAutoRefreshEnabled() bool {
+	return s.systemAppsAutoRefresh.Load()
+}
 
-	s.RefreshSystemAppsCache()
-	return nil
+// refreshSystemRepoIfChanged refreshes the system apps only when the remote
+// branch has new commits. The check lists the remote's refs, so a scheduled
+// check with nothing new is one small request with no fetch, no repository
+// growth and no rebuild of the app list.
+func (s *Server) refreshSystemRepoIfChanged() error {
+	return s.withSystemAppsRefresh(func() error {
+		repoURL := s.Config.SystemAppsRepo
+		appsPath := filepath.Join(s.DataDir, "system-apps")
+		upToDate, err := gitutils.IsUpToDate(appsPath, repoURL, s.Config.GitHubToken)
+		if err != nil {
+			return err
+		}
+		if upToDate {
+			if !s.systemAppsCacheStale.Load() {
+				slog.Debug("System apps already up to date, skipping refresh")
+				return nil
+			}
+			// The repository is current but the last cache rebuild failed.
+			return s.replaceSystemAppsCache()
+		}
+		if err := gitutils.EnsureRepo(appsPath, repoURL, s.Config.GitHubToken, true, s.Config.MaxRepoSize()); err != nil {
+			return err
+		}
+		return s.replaceSystemAppsCache()
+	})
+}
+
+func (s *Server) refreshSystemRepo() error {
+	return s.withSystemAppsRefresh(func() error {
+		repoURL := s.Config.SystemAppsRepo
+		appsPath := filepath.Join(s.DataDir, "system-apps")
+		if err := gitutils.EnsureRepo(appsPath, repoURL, s.Config.GitHubToken, true, s.Config.MaxRepoSize()); err != nil {
+			return err
+		}
+
+		return s.replaceSystemAppsCache()
+	})
+}
+
+func (s *Server) clearSystemAppsRepo() error {
+	return s.withSystemAppsRefresh(func() error {
+		appsPath := filepath.Join(s.DataDir, "system-apps")
+		if err := os.RemoveAll(appsPath); err != nil {
+			return fmt.Errorf("failed to remove system apps directory: %w", err)
+		}
+		return s.replaceSystemAppsCache()
+	})
+}
+
+func (s *Server) withSystemAppsRefresh(refresh func() error) error {
+	s.systemAppsRefreshMutex.Lock()
+	defer s.systemAppsRefreshMutex.Unlock()
+
+	return refresh()
 }
 
 func (s *Server) doUpdateCheck() {
@@ -131,16 +183,13 @@ func (s *Server) doUpdateCheck() {
 		}
 	}()
 
-	var latestVersion, releaseURL string
+	var latestVersion string
 
 	switch resp.StatusCode {
 	case http.StatusNotModified:
-		// Load persisted version info only if both are present
 		tag, errTag := s.getSetting("system_update_latest_tag")
-		url, errURL := s.getSetting("system_update_latest_url")
-		if errTag == nil && errURL == nil && tag != "" && url != "" {
+		if errTag == nil && tag != "" {
 			latestVersion = tag
-			releaseURL = url
 		}
 	case http.StatusOK:
 		// Save new ETag
@@ -153,20 +202,14 @@ func (s *Server) doUpdateCheck() {
 
 		var release struct {
 			TagName string `json:"tag_name"`
-			HTMLURL string `json:"html_url"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
 			return
 		}
 		latestVersion = release.TagName
-		releaseURL = release.HTMLURL
 
-		// Persist version info
 		if err := s.setSetting("system_update_latest_tag", latestVersion); err != nil {
 			slog.Error("Failed to save system update latest tag", "error", err)
-		}
-		if err := s.setSetting("system_update_latest_url", releaseURL); err != nil {
-			slog.Error("Failed to save system update latest URL", "error", err)
 		}
 	default:
 		return
@@ -188,7 +231,7 @@ func (s *Server) doUpdateCheck() {
 		if semver.Compare(latestVersion, currentVersion) > 0 {
 			slog.Info("Update available", "current", version.Version, "latest", latestVersion)
 			s.UpdateAvailable = true
-			s.LatestReleaseURL = releaseURL
+			s.LatestReleaseURL = version.UpdateInstructionsURL()
 		}
 	}
 }

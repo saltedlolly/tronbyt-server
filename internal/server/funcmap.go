@@ -17,6 +17,7 @@ import (
 	"github.com/sumup/aaguids-go"
 )
 
+// getFuncMap returns the template helper functions used in HTML views.
 func getFuncMap() template.FuncMap {
 	return template.FuncMap{
 		"seq":            tmplSeq,
@@ -29,15 +30,22 @@ func getFuncMap() template.FuncMap {
 		"derefOr":        tmplDerefOr,
 		"isPinned":       tmplIsPinned,
 		"json":           tmplJSON,
+		"jsonPretty":     tmplJSONPretty,
 		"string":         tmplString,
 		"substr":         tmplSubstr,
+		"lower":          strings.ToLower,
 		"split":          strings.Split,
 		"trim":           strings.TrimSpace,
 		"slice":          tmplSlice,
 		"contains":       tmplContains,
+		"hasPrefix":      strings.HasPrefix,
+		"hasSuffix":      strings.HasSuffix,
+		"trimPrefix":     strings.TrimPrefix,
 		"webauthn_icon":  tmplWebAuthnIcon,
 		"installationID": tmplInstallationID,
 		"panelAspect":    tmplPanelAspect,
+		"thousands":      tmplThousands,
+		"installCount":   tmplInstallCount,
 	}
 }
 
@@ -201,6 +209,23 @@ func tmplJSON(v any) (template.JS, error) {
 	return template.JS(a), nil
 }
 
+func tmplJSONPretty(v any) (string, error) {
+	if v == nil {
+		return "{}", nil
+	}
+	if m, ok := v.(map[string]any); ok && len(m) == 0 {
+		return "{}", nil
+	}
+	if m, ok := v.(data.JSONMap); ok && len(m) == 0 {
+		return "{}", nil
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 func tmplString(v any) string {
 	return fmt.Sprintf("%v", v)
 }
@@ -291,4 +316,39 @@ func tmplWebAuthnIcon(authenticator string, dark bool) template.URL {
 		return template.URL(metadata.IconDark)
 	}
 	return template.URL(metadata.IconLight)
+}
+
+// tmplThousands formats a count with comma separators, e.g. 12345 -> "12,345".
+func tmplThousands(value any) string {
+	var n int64
+	switch v := value.(type) {
+	case int64:
+		n = v
+	case *int64:
+		if v == nil {
+			return ""
+		}
+		n = *v
+	case int:
+		n = int64(v)
+	default:
+		return fmt.Sprint(value)
+	}
+	sign := ""
+	if n < 0 {
+		sign, n = "-", -n
+	}
+	digits := fmt.Sprint(n)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return sign + digits
+}
+
+// tmplInstallCount formats an install count for display, showing a dash for zero.
+func tmplInstallCount(value any) string {
+	if label := tmplThousands(value); label != "0" {
+		return label
+	}
+	return "–"
 }

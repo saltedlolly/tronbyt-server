@@ -46,7 +46,7 @@ func newTestServerAPI(t *testing.T) *Server {
 		}
 	})
 
-	if err := db.AutoMigrate(&data.User{}, &data.Device{}, &data.App{}, &data.WebAuthnCredential{}, &data.Setting{}); err != nil {
+	if err := db.AutoMigrate(&data.User{}, &data.Device{}, &data.App{}, &data.WebAuthnCredential{}, &data.Setting{}, &data.OAuthClient{}, &data.OAuthToken{}); err != nil {
 		t.Fatalf("Failed to migrate DB: %v", err)
 	}
 
@@ -55,6 +55,9 @@ func newTestServerAPI(t *testing.T) *Server {
 	// Pre-seed settings to avoid "record not found" logs during NewServer
 	if err := gorm.G[data.Setting](db).Create(ctx, &data.Setting{Key: "secret_key", Value: "testsecret"}); err != nil {
 		t.Fatalf("Failed to seed secret_key: %v", err)
+	}
+	if err := gorm.G[data.Setting](db).Create(ctx, &data.Setting{Key: secretKeyVersionSettingKey, Value: secretKeyVersion}); err != nil {
+		t.Fatalf("Failed to seed secret_key_version: %v", err)
 	}
 	if err := gorm.G[data.Setting](db).Create(ctx, &data.Setting{Key: "system_apps_repo", Value: ""}); err != nil {
 		t.Fatalf("Failed to seed system_apps_repo: %v", err)
@@ -67,6 +70,12 @@ func newTestServerAPI(t *testing.T) *Server {
 	}
 
 	s := NewServer(db, cfg)
+	// Let the startup thumbnail preheat finish before tests register mock
+	// providers; otherwise it can pick one up and wipe the test's renders.
+	s.backgroundRenders.Wait()
+	t.Cleanup(func() {
+		s.backgroundRenders.Wait()
+	})
 
 	// Setup common test user and device
 	adminUser := data.User{
@@ -164,6 +173,40 @@ func TestHandleListDevices(t *testing.T) {
 	if payload.Devices[0].ID != "testdevice" {
 		t.Errorf("Expected device ID 'testdevice', got %s", payload.Devices[0].ID)
 	}
+}
+
+func TestHandleListDevicesDeviceKeyScoped(t *testing.T) {
+	s := newTestServerAPI(t)
+
+	other := data.Device{
+		ID:       "otherdevice",
+		Username: "testuser",
+		Name:     "Other Device",
+		Type:     data.DeviceTidbytGen1,
+		APIKey:   "other_device_api_key",
+	}
+	require.NoError(t, gorm.G[data.Device](s.DB).Create(context.Background(), &other))
+
+	// A user key sees all of the user's devices.
+	req := newAPIRequest("GET", "/v0/devices", "test_api_key", nil)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	var payload ListDevicesPayload
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&payload))
+	assert.Len(t, payload.Devices, 2)
+
+	// A device key sees only its own device.
+	req = newAPIRequest("GET", "/v0/devices", "device_api_key", nil)
+	rr = httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	payload = ListDevicesPayload{}
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&payload))
+	require.Len(t, payload.Devices, 1)
+	assert.Equal(t, "testdevice", payload.Devices[0].ID)
 }
 
 func TestHandleGetDevice(t *testing.T) {
@@ -285,6 +328,30 @@ func TestHandlePushImage(t *testing.T) {
 	expectedPath := filepath.Join(s.DataDir, "webp", deviceID, "pushed", installID+".webp")
 	if _, err := os.Stat(expectedPath); os.IsNotExist(err) {
 		t.Errorf("Expected pushed image to exist at %s, but it didn't", expectedPath)
+	}
+}
+
+func TestHandlePushRejectsInvalidInstallationID(t *testing.T) {
+	s := newTestServerAPI(t)
+	apiKey, deviceID := "device_api_key", "testdevice"
+	dummyWebp := "UklGRkXlAAAgAAAAAQABAAHAIwAA//VucG/v/4/f//x8oAA="
+
+	for _, installID := range []string{"a/b", `a\b`, "..", "__1", "_/1"} {
+		t.Run(installID, func(t *testing.T) {
+			body, _ := json.Marshal(PushData{InstallationID: installID, Image: dummyWebp})
+			rr := httptest.NewRecorder()
+			s.ServeHTTP(rr, newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push", deviceID), apiKey, body))
+			assert.Equal(t, http.StatusBadRequest, rr.Code)
+
+			body, _ = json.Marshal(PushAppData{InstallationID: installID})
+			rr = httptest.NewRecorder()
+			s.ServeHTTP(rr, newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), apiKey, body))
+			assert.Equal(t, http.StatusBadRequest, rr.Code)
+
+			count, err := gorm.G[data.App](s.DB).Where("device_id = ? AND path = ?", deviceID, "pushed:"+installID).Count(context.Background(), "*")
+			require.NoError(t, err)
+			assert.Zero(t, count, "no pushed app is created")
+		})
 	}
 }
 
@@ -729,6 +796,7 @@ func TestHandleGetInstallation_ByInstallationID(t *testing.T) {
 	}
 }
 
+// TestHandlePatchDevice verifies the expected behavior under test.
 func TestHandlePatchDevice(t *testing.T) {
 	s := newTestServerAPI(t)
 	apiKey := "test_api_key"
@@ -742,6 +810,9 @@ func TestHandlePatchDevice(t *testing.T) {
 	originalBrightness := device.Brightness
 
 	// Patch brightness
+	ch := s.Broadcaster.Subscribe(deviceID)
+	defer s.Broadcaster.Unsubscribe(deviceID, ch)
+
 	newBrightness := 50
 	update := DeviceUpdate{Brightness: &newBrightness}
 	body, _ := json.Marshal(update)
@@ -752,6 +823,13 @@ func TestHandlePatchDevice(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("handler returned wrong status code: got %v want %v: %s",
 			rr.Code, http.StatusOK, rr.Body.String())
+	}
+
+	select {
+	case msg := <-ch:
+		assert.Nil(t, msg)
+	case <-time.After(time.Second):
+		t.Fatal("expected broadcaster notify on patch device")
 	}
 
 	// Verify updated device state
@@ -857,6 +935,95 @@ func TestHandlePatchDeviceDimModeActive(t *testing.T) {
 	require.NotNil(t, updatedDevice.DimModeOverride)
 	require.NotNil(t, updatedDevice.DimModeOverrideUntil)
 	assert.True(t, *updatedDevice.DimModeOverride)
+}
+
+// TestPatchDevice_Mute verifies the expected behavior under test.
+func TestPatchDevice_Mute(t *testing.T) {
+	s := newTestServerAPI(t)
+	apiKey := "test_api_key"
+	deviceID := "testdevice"
+
+	muted := true
+	nightModeMute := true
+	update := DeviceUpdate{
+		Muted:         &muted,
+		NightModeMute: &nightModeMute,
+	}
+	body, _ := json.Marshal(update)
+	req := newAPIRequest("PATCH", fmt.Sprintf("/v0/devices/%s", deviceID), apiKey, body)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	var payload DevicePayload
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&payload))
+	assert.True(t, payload.Muted)
+	assert.True(t, payload.IsMuted)
+	assert.True(t, payload.NightMode.Mute)
+
+	updatedDevice, err := gorm.G[data.Device](s.DB).Where("id = ?", deviceID).First(context.Background())
+	require.NoError(t, err)
+	assert.True(t, updatedDevice.Muted)
+	assert.True(t, updatedDevice.NightModeMute)
+}
+
+// TestPatchDevice_VolumeAndModes verifies the expected behavior under test.
+func TestPatchDevice_VolumeAndModes(t *testing.T) {
+	s := newTestServerAPI(t)
+	apiKey := "test_api_key"
+	deviceID := "testdevice"
+
+	vol := 75
+	nmVol := 40
+	dmMute := true
+	dmVol := 25
+
+	update := DeviceUpdate{
+		Volume:          &vol,
+		NightModeVolume: &nmVol,
+		DimModeMute:     &dmMute,
+		DimModeVolume:   &dmVol,
+	}
+	body, _ := json.Marshal(update)
+	req := newAPIRequest("PATCH", fmt.Sprintf("/v0/devices/%s", deviceID), apiKey, body)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	var payload DevicePayload
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&payload))
+	assert.Equal(t, 75, payload.Volume)
+	require.NotNil(t, payload.NightMode.Volume)
+	assert.Equal(t, 40, *payload.NightMode.Volume)
+	assert.True(t, payload.DimMode.Mute)
+	require.NotNil(t, payload.DimMode.Volume)
+	assert.Equal(t, 25, *payload.DimMode.Volume)
+
+	updatedDevice, err := gorm.G[data.Device](s.DB).Where("id = ?", deviceID).First(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 75, updatedDevice.Volume)
+	require.NotNil(t, updatedDevice.NightModeVolume)
+	assert.Equal(t, 40, *updatedDevice.NightModeVolume)
+	assert.True(t, updatedDevice.DimModeMute)
+	require.NotNil(t, updatedDevice.DimModeVolume)
+	assert.Equal(t, 25, *updatedDevice.DimModeVolume)
+
+	// Test validation bounds: NightModeVolume < 0 or > 100
+	invalidLow := -5
+	body, _ = json.Marshal(DeviceUpdate{NightModeVolume: &invalidLow})
+	req = newAPIRequest("PATCH", fmt.Sprintf("/v0/devices/%s", deviceID), apiKey, body)
+	rr = httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusBadRequest, rr.Code)
+
+	invalidHigh := 105
+	body, _ = json.Marshal(DeviceUpdate{DimModeVolume: &invalidHigh})
+	req = newAPIRequest("PATCH", fmt.Sprintf("/v0/devices/%s", deviceID), apiKey, body)
+	rr = httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusBadRequest, rr.Code)
 }
 
 func TestHandlePatchInstallation(t *testing.T) {
@@ -1716,4 +1883,45 @@ func TestRemoveAppRendersRejectsUnsafeIname(t *testing.T) {
 	assert.FileExists(t, other, "glob metacharacter in iname must not match other installations")
 
 	assert.FileExists(t, victim, "unrelated file must survive both attempts")
+}
+
+func TestHandlePatchDeviceSchedule(t *testing.T) {
+	s := newTestServerAPI(t)
+	apiKey, deviceID := "test_api_key", "testdevice"
+	patch := func(update DeviceUpdate) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(update)
+		rr := httptest.NewRecorder()
+		s.ServeHTTP(rr, newAPIRequest("PATCH", fmt.Sprintf("/v0/devices/%s", deviceID), apiKey, body))
+		return rr
+	}
+
+	device, err := gorm.G[data.Device](s.DB).Where("id = ?", deviceID).First(context.Background())
+	require.NoError(t, err)
+	device.DimModeEnabled = true
+	require.NoError(t, s.DB.Save(device).Error)
+
+	// Sunrise and sunset need the device's location.
+	sunset := &ModeSchedulePayload{Start: &ScheduleTriggerPayload{Kind: data.TriggerSunset, Offset: 30}}
+	assert.Equal(t, http.StatusBadRequest, patch(DeviceUpdate{DimModeSchedule: sunset}).Code)
+
+	device.Location = data.DeviceLocation{Lat: 42.36, Lng: -71.06, Timezone: "America/New_York"}
+	require.NoError(t, s.DB.Save(device).Error)
+
+	rr := patch(DeviceUpdate{DimModeSchedule: sunset})
+	require.Equal(t, http.StatusOK, rr.Code)
+	var payload DevicePayload
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&payload))
+	assert.Equal(t, sunset.Start, payload.DimMode.Schedule.Start)
+	assert.NotNil(t, payload.DimMode.NextChangeAt)
+
+	// A plain start time replaces the sunset start.
+	start := "19:00"
+	require.Equal(t, http.StatusOK, patch(DeviceUpdate{DimModeStartTime: &start}).Code)
+	device, err = gorm.G[data.Device](s.DB).Where("id = ?", deviceID).First(context.Background())
+	require.NoError(t, err)
+	assert.Nil(t, device.DimSchedule.Start)
+	assert.Equal(t, "19:00", *device.DimTime)
+
+	invalid := &ModeSchedulePayload{End: &ScheduleTriggerPayload{Kind: data.TriggerNightEnd}}
+	assert.Equal(t, http.StatusBadRequest, patch(DeviceUpdate{NightModeSchedule: invalid}).Code)
 }
