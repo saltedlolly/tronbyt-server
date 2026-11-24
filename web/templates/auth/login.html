@@ -13,12 +13,6 @@
     <strong><a href="{{ .DetectedAccessURL }}">{{ .DetectedAccessURL }}</a></strong>
 </div>
 {{ end }}
-{{ if .AppsViewerLogin }}
-<div class="w3-panel w3-blue w3-border w3-round w3-padding">
-    <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
-    {{ t .Localizer "Sign in to verify your Tronbyt Server with the Tronbyt App Viewer website." }}
-</div>
-{{ end }}
 <form method="post">
     <label for="username">{{ t .Localizer "Username" }}</label>
     <input name="username" id="username" required>

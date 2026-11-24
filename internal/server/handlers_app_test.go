@@ -358,15 +358,7 @@ func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusSeeOther, response.StatusCode)
-	assert.Equal(t, "/auth/login?apps_viewer=1", response.Header.Get("Location"))
-
-	response, err = client.Get(testServer.URL + response.Header.Get("Location"))
-	require.NoError(t, err)
-	loginBody, err := io.ReadAll(response.Body)
-	require.NoError(t, err)
-	require.NoError(t, response.Body.Close())
-	require.Equal(t, http.StatusOK, response.StatusCode)
-	assert.Contains(t, string(loginBody), "Sign in to verify your Tronbyt Server with the Tronbyt App Viewer website.")
+	assert.Equal(t, "/auth/login", response.Header.Get("Location"))
 
 	form := url.Values{
 		"username": {"testuser"},

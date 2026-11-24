@@ -488,7 +488,7 @@ func (s *Server) routes() {
 
 	s.Router.HandleFunc("GET /devices/{id}/addapp", s.RequireLogin(s.RequireDevice(s.handleAddAppGet)))
 	s.Router.HandleFunc("POST /devices/{id}/addapp", s.RequireLogin(s.RequireDevice(s.handleAddAppPost)))
-	s.Router.HandleFunc("GET /integrations/apps-viewer/connect", s.rememberLoginReturn(s.RequireLogin(s.handleAppsViewerConnection)))
+	s.Router.HandleFunc("GET /integrations/apps-viewer/connect", s.RequireLogin(s.handleAppsViewerConnection))
 	s.Router.HandleFunc("GET /install/community/{app}", s.RequireLogin(s.handleCommunityAppInstallGet))
 	s.Router.HandleFunc("POST /install/community/{app}", s.RequireLogin(s.handleCommunityAppInstallPost))
 

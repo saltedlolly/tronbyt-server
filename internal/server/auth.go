@@ -200,11 +200,9 @@ func (s *Server) handleSetAwtrixConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loginTemplateData(r *http.Request, flashes []string) TemplateData {
-	session, _ := s.Store.Get(r, "session-name")
 	return TemplateData{
-		OIDCEnabled:     s.Config.OIDCEnabled,
-		Flashes:         flashes,
-		AppsViewerLogin: r.URL.Query().Get("apps_viewer") == "1" || isAppsViewerLoginReturn(session),
+		OIDCEnabled: s.Config.OIDCEnabled,
+		Flashes:     flashes,
 	}
 }
 
