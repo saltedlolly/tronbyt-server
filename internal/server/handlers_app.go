@@ -274,13 +274,35 @@ func isLocalNetworkHost(hostname string) bool {
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
 }
 
-func (s *Server) appsViewerCallbackURL(state string) (string, error) {
-	callback, err := url.Parse(s.Config.AppsViewerURL)
-	if err != nil || (callback.Scheme != "http" && callback.Scheme != "https") || callback.Host == "" || callback.User != nil {
-		return "", fmt.Errorf("invalid APPS_VIEWER_URL")
+// appsViewerBaseURL is the configured APPS_VIEWER_URL, if it's a usable address.
+func (s *Server) appsViewerBaseURL() (*url.URL, error) {
+	viewer, err := url.Parse(s.Config.AppsViewerURL)
+	if err != nil || (viewer.Scheme != "http" && viewer.Scheme != "https") || viewer.Host == "" || viewer.User != nil {
+		return nil, fmt.Errorf("invalid APPS_VIEWER_URL")
 	}
-	if callback.Scheme == "http" && !isLocalNetworkHost(callback.Hostname()) {
-		return "", fmt.Errorf("APPS_VIEWER_URL must use HTTPS for public hosts")
+	if viewer.Scheme == "http" && !isLocalNetworkHost(viewer.Hostname()) {
+		return nil, fmt.Errorf("APPS_VIEWER_URL must use HTTPS for public hosts")
+	}
+	return viewer, nil
+}
+
+// appsViewerAppURL is the app's page in the App Viewer, or "" when no usable APPS_VIEWER_URL is set. It's built only
+// from the server's own setting, never from the request.
+func (s *Server) appsViewerAppURL(appSlug string) string {
+	viewer, err := s.appsViewerBaseURL()
+	if err != nil {
+		return ""
+	}
+	page := viewer.JoinPath("details", appSlug)
+	page.RawQuery = ""
+	page.Fragment = ""
+	return page.String()
+}
+
+func (s *Server) appsViewerCallbackURL(state string) (string, error) {
+	callback, err := s.appsViewerBaseURL()
+	if err != nil {
+		return "", err
 	}
 
 	query := callback.Query()
@@ -335,6 +357,7 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 			InstallAppSlug:         appSlug,
 			InstallAppMissing:      true,
 			InstallAppOfficialRepo: officialStore,
+			InstallAppViewerURL:    s.appsViewerAppURL(appSlug),
 		})
 		return
 	}
@@ -355,6 +378,7 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 		InstallDevices:         installDevices,
 		InstallAppNewer:        s.appUpdatedSinceStoreRefresh(r.URL.Query().Get("updated")),
 		InstallAppOfficialRepo: officialStore,
+		InstallAppViewerURL:    s.appsViewerAppURL(appSlug),
 	})
 }
 

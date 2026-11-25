@@ -2,6 +2,21 @@
   margin-top: 16px;
 }
 
+.install-back-link {
+  margin: 0 0 12px;
+}
+
+.install-back-link a {
+  color: var(--muted-text);
+  text-decoration: none;
+}
+
+.install-back-link a:hover,
+.install-back-link a:focus-visible {
+  color: var(--page-text);
+  text-decoration: underline;
+}
+
 .install-app-preview {
   align-items: start;
   display: grid;
@@ -107,6 +122,8 @@
 
 .install-device-option.is-installed {
   border-color: color-mix(in srgb, var(--border-color) 80%, #c58a0b 20%);
+  /* Room for the Installed badge above the device name */
+  padding-top: 38px;
 }
 
 .install-device-installed {
@@ -167,7 +184,7 @@
 }
 
 .install-device-incompatible {
-  color: var(--danger-color, #b42318);
+  color: var(--muted-text);
   font-size: 0.85rem;
   text-align: center;
 }

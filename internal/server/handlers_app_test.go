@@ -143,6 +143,45 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	assert.NotContains(t, rr.Body.String(), "Community App")
 }
 
+// The install page links back to the app's page in the App Viewer, built from APPS_VIEWER_URL only, and shows its
+// details without blank lines around the values.
+func TestHandleCommunityAppInstallGetLinksBackToAppViewer(t *testing.T) {
+	s := newTestServer(t)
+	user := data.User{Username: "testuser", Devices: []data.Device{{ID: "kitchen", Name: "Kitchen", Username: "testuser", Type: data.DeviceTidbytGen2}}}
+	s.systemAppsCache = []apps.AppMetadata{{
+		ID: "solar-beams", Name: "Solar Beams", Author: "brombomb", Published: "2025-01-20",
+		Path: "system-apps/apps/solarbeams", Preview: "solarbeams/solarbeams.webp",
+	}}
+	render := func(viewerURL string) string {
+		s.Config.AppsViewerURL = viewerURL
+		req := httptest.NewRequest(http.MethodGet, "/apps/solarbeams/install", nil)
+		req.SetPathValue("app", "solarbeams")
+		req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+		rr := httptest.NewRecorder()
+		s.handleCommunityAppInstallGet(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		return rr.Body.String()
+	}
+
+	body := render("https://viewer.example/apps/")
+	assert.Contains(t, body, `href="https://viewer.example/apps/details/solarbeams"`)
+	assert.Contains(t, body, "Back to App Viewer")
+	assert.Contains(t, body, "<dd>brombomb</dd>")
+	assert.Contains(t, body, `<dd><time datetime="2025-01-20">20 January 2025</time></dd>`)
+
+	for _, viewerURL := range []string{"", "not a url", "http://viewer.example/apps/", "javascript:alert(1)"} {
+		assert.NotContains(t, render(viewerURL), "Back to App Viewer", viewerURL)
+	}
+}
+
+func TestAppsViewerAppURL(t *testing.T) {
+	s := newTestServer(t)
+	s.Config.AppsViewerURL = "https://viewer.example/apps/?x=1#top"
+	assert.Equal(t, "https://viewer.example/apps/details/solar%20beams", s.appsViewerAppURL("solar beams"))
+	s.Config.AppsViewerURL = "https://apps.tronbyt.com"
+	assert.Equal(t, "https://apps.tronbyt.com/details/clock", s.appsViewerAppURL("clock"))
+}
+
 func TestFormatManifestDate(t *testing.T) {
 	tests := map[string]string{
 		"RFC 3339":       "2026-05-15T00:04:16Z",
