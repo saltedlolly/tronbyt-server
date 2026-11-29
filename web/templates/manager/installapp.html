@@ -18,8 +18,6 @@
     </button>
     <span class="install-refresh-status" role="status" aria-live="polite"></span>
 </form>
-{{ else }}
-<p>{{ t .Localizer "Ask your server's admin to refresh the app store (Settings → Content and Firmware)." }}</p>
 {{ end }}
 {{ end }}
 {{ define "content" }}
@@ -36,8 +34,20 @@
         </div>
         <p>
             {{ t .Localizer "Your server's copy of the app store doesn't have an app called" }} <code>{{ .InstallAppSlug }}</code>.
-            {{ t .Localizer "New apps arrive when the app store is refreshed: by hand, or every 12 hours if automatic updates are on." }}
         </p>
+        {{ if .User.IsAdmin }}
+        {{ if .InstallAppAutoUpdates }}
+        <p>{{ t .Localizer "Your server checks for new apps every 12 hours, or you can refresh the app store now." }}</p>
+        {{ else }}
+        <p>{{ t .Localizer "Automatic app store updates are off on this server, so new apps arrive only when you refresh the app store." }}</p>
+        {{ end }}
+        {{ else if and .InstallAppAutoUpdates .InstallAppOfficialRepo }}
+        <p>{{ t .Localizer "Your server checks for new apps every 12 hours, so it should be here within 12 hours. Come back to this page then, or ask your server's admin to refresh the app store now." }}</p>
+        {{ else if .InstallAppAutoUpdates }}
+        <p>{{ t .Localizer "Your server checks for new apps every 12 hours. Come back to this page later, or ask your server's admin to refresh the app store now." }}</p>
+        {{ else }}
+        <p>{{ t .Localizer "Ask your server's admin to refresh the app store (Settings → Content and Firmware), or to turn on automatic updates." }}</p>
+        {{ end }}
         {{ if not .InstallAppOfficialRepo }}
         <p class="install-store-note">{{ t .Localizer "This server uses its own app store rather than the official Tronbyt one, so the app may not be in it." }}</p>
         {{ end }}
@@ -80,7 +90,13 @@
         </div>
         {{ if .InstallAppNewer }}
         <div class="install-notice">
+            {{ if .User.IsAdmin }}
             <p>{{ t .Localizer "A newer version of this app was published after your server's app store was last refreshed. You can install it now (it updates at the next refresh) or refresh first." }}</p>
+            {{ else if .InstallAppAutoUpdates }}
+            <p>{{ t .Localizer "A newer version of this app was published after your server's app store was last refreshed. You can install it now: your server checks for updates every 12 hours, and the app will update then." }}</p>
+            {{ else }}
+            <p>{{ t .Localizer "A newer version of this app was published after your server's app store was last refreshed. You can install it now: it will update when your server's admin next refreshes the app store." }}</p>
+            {{ end }}
             {{ template "refresh_app_store" . }}
         </div>
         {{ end }}

@@ -1873,16 +1873,45 @@ func TestHandleCommunityAppInstallGetMissingApp(t *testing.T) {
 		return rr.Body.String()
 	}
 
-	admin := render(&data.User{Username: "admin", IsAdmin: true})
+	adminUser := &data.User{Username: "admin", IsAdmin: true}
+	memberUser := &data.User{Username: "member"}
+
+	// Automatic updates on (official app store): admins can refresh now,
+	// others are told the app should arrive within 12 hours.
+	s.systemAppsAutoRefresh.Store(true)
+	s.Config.SystemAppsRepo = "https://github.com/tronbyt/apps.git"
+	admin := render(adminUser)
 	assert.Contains(t, admin, "This app isn&#39;t on your server yet")
 	assert.Contains(t, admin, "<code>brandnew</code>")
 	assert.Contains(t, admin, `action="/refresh_system_repo"`)
+	assert.Contains(t, admin, "Your server checks for new apps every 12 hours, or you can refresh the app store now.")
 	assert.NotContains(t, admin, `name="device_id"`)
 
-	member := render(&data.User{Username: "member"})
+	member := render(memberUser)
 	assert.Contains(t, member, "This app isn&#39;t on your server yet")
 	assert.NotContains(t, member, `action="/refresh_system_repo"`)
+	assert.Contains(t, member, "it should be here within 12 hours")
+	assert.NotContains(t, member, "turn on automatic updates")
+
+	// Automatic updates off: new apps arrive only when an admin refreshes.
+	s.systemAppsAutoRefresh.Store(false)
+	admin = render(adminUser)
+	assert.Contains(t, admin, `action="/refresh_system_repo"`)
+	assert.Contains(t, admin, "Automatic app store updates are off on this server")
+
+	member = render(memberUser)
+	assert.NotContains(t, member, `action="/refresh_system_repo"`)
+	assert.NotContains(t, member, "within 12 hours")
 	assert.Contains(t, member, "Ask your server&#39;s admin to refresh the app store")
+	assert.Contains(t, member, "or to turn on automatic updates")
+
+	// Automatic updates on, but not the official app store: no promise that
+	// the app will arrive.
+	s.systemAppsAutoRefresh.Store(true)
+	s.Config.SystemAppsRepo = "https://github.com/example/my-apps.git"
+	member = render(memberUser)
+	assert.NotContains(t, member, "within 12 hours")
+	assert.Contains(t, member, "Your server checks for new apps every 12 hours. Come back to this page later")
 
 	// Viewing the page left the app store as it was.
 	assert.Len(t, s.ListSystemApps(), 1)
@@ -1925,6 +1954,18 @@ func TestHandleCommunityAppInstallGetNewerVersionNote(t *testing.T) {
 	newer := render(strconv.FormatInt(storeTime.Add(time.Hour).Unix(), 10))
 	assert.Contains(t, newer, "A newer version of this app was published")
 	assert.Contains(t, newer, `name="device_id"`)
+	assert.Contains(t, newer, `action="/refresh_system_repo"`)
+
+	// Other users can't refresh: they're told when the app will update.
+	user.IsAdmin = false
+	s.systemAppsAutoRefresh.Store(true)
+	newer = render(strconv.FormatInt(storeTime.Add(time.Hour).Unix(), 10))
+	assert.NotContains(t, newer, `action="/refresh_system_repo"`)
+	assert.Contains(t, newer, "your server checks for updates every 12 hours")
+	s.systemAppsAutoRefresh.Store(false)
+	newer = render(strconv.FormatInt(storeTime.Add(time.Hour).Unix(), 10))
+	assert.Contains(t, newer, "when your server&#39;s admin next refreshes the app store")
+	user.IsAdmin = true
 
 	for _, updated := range []string{strconv.FormatInt(storeTime.Add(-time.Hour).Unix(), 10), "", "soon", "-5"} {
 		assert.NotContains(t, render(updated), "A newer version of this app was published", updated)

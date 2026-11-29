@@ -213,6 +213,7 @@ type TemplateData struct {
 	InstallAppMissing          bool   // the app isn't in this server's app store (yet)
 	InstallAppNewer            bool   // the link says the app changed after this server's app store was updated
 	InstallAppOfficialRepo     bool   // the server uses the official tronbyt/apps app store
+	InstallAppAutoUpdates      bool   // the server updates its app store by itself every 12 hours
 	InstallAppViewerURL        string // the app's page in the App Viewer (from APPS_VIEWER_URL), or ""
 
 	// OIDC Support

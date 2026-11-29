@@ -346,10 +346,13 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 		return
 	}
 	officialStore := apps.UsesPublicAppsCatalog(s.Config.SystemAppsRepo)
+	autoUpdates := s.isSystemAppsAutoRefreshEnabled()
 
 	// Opening this page never changes anything: an app that isn't in this
 	// server's copy of the app store yet only gets a message, and admins a
-	// button to refresh the app store themselves.
+	// button to refresh the app store themselves. Other users are told when
+	// the app should arrive (within 12 hours with automatic updates on) or to
+	// ask their admin.
 	app := s.communityAppByFolder(appSlug)
 	if app == nil {
 		s.renderTemplate(w, r, "installapp", TemplateData{
@@ -357,6 +360,7 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 			InstallAppSlug:         appSlug,
 			InstallAppMissing:      true,
 			InstallAppOfficialRepo: officialStore,
+			InstallAppAutoUpdates:  autoUpdates,
 			InstallAppViewerURL:    s.appsViewerAppURL(appSlug),
 		})
 		return
@@ -378,6 +382,7 @@ func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Req
 		InstallDevices:         installDevices,
 		InstallAppNewer:        s.appUpdatedSinceStoreRefresh(r.URL.Query().Get("updated")),
 		InstallAppOfficialRepo: officialStore,
+		InstallAppAutoUpdates:  autoUpdates,
 		InstallAppViewerURL:    s.appsViewerAppURL(appSlug),
 	})
 }
