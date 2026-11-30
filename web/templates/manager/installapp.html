@@ -40,6 +40,10 @@
         <p>{{ t .Localizer "Your server checks for new apps every 12 hours, or you can refresh the app store now." }}</p>
         {{ else }}
         <p>{{ t .Localizer "Automatic app store updates are off on this server, so new apps arrive only when you refresh the app store." }}</p>
+        <p>
+            {{ t .Localizer "To get new apps without refreshing by hand, turn on automatic updates in" }}
+            <a href="/settings/content">{{ t .Localizer "Settings → Content and Firmware" }}</a>.
+        </p>
         {{ end }}
         {{ else if and .InstallAppAutoUpdates .InstallAppOfficialRepo }}
         <p>{{ t .Localizer "Your server checks for new apps every 12 hours, so it should be here within 12 hours. Come back to this page then, or ask your server's admin to refresh the app store now." }}</p>

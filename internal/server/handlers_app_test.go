@@ -1885,6 +1885,7 @@ func TestHandleCommunityAppInstallGetMissingApp(t *testing.T) {
 	assert.Contains(t, admin, "<code>brandnew</code>")
 	assert.Contains(t, admin, `action="/refresh_system_repo"`)
 	assert.Contains(t, admin, "Your server checks for new apps every 12 hours, or you can refresh the app store now.")
+	assert.NotContains(t, admin, "turn on automatic updates in")
 	assert.NotContains(t, admin, `name="device_id"`)
 
 	member := render(memberUser)
@@ -1898,6 +1899,8 @@ func TestHandleCommunityAppInstallGetMissingApp(t *testing.T) {
 	admin = render(adminUser)
 	assert.Contains(t, admin, `action="/refresh_system_repo"`)
 	assert.Contains(t, admin, "Automatic app store updates are off on this server")
+	assert.Contains(t, admin, "turn on automatic updates in")
+	assert.Contains(t, admin, `href="/settings/content"`)
 
 	member = render(memberUser)
 	assert.NotContains(t, member, `action="/refresh_system_repo"`)
