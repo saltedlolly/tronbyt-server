@@ -1,53 +1,53 @@
+/* Add to Tronbyt page. Cards, headers and spacing come from settings-framework.css. */
+
 .settings-page {
   margin-top: 16px;
 }
 
-.install-back-link {
-  margin: 0 0 12px;
+.install-back-link,
+.install-chooser-card > p,
+.install-app-primary p,
+.install-notice p {
+  margin: 0;
+}
+
+.install-back-link a,
+.install-app-summary,
+.install-app-metadata dt,
+.install-store-note,
+.install-refresh-status,
+.install-device-details > span,
+.install-device-incompatible {
+  color: var(--muted-text);
 }
 
 .install-back-link a {
-  color: var(--muted-text);
   text-decoration: none;
 }
 
-.install-back-link a:hover,
-.install-back-link a:focus-visible {
-  color: var(--page-text);
+.install-back-link a:hover {
   text-decoration: underline;
 }
 
+/* App details: description on the left, author and dates on the right */
 .install-app-preview {
-  align-items: start;
   display: grid;
   gap: 32px;
   grid-template-columns: minmax(0, 2fr) minmax(180px, 1fr);
 }
 
-.install-app-preview h2,
-.install-app-preview p {
-  margin-bottom: 8px;
-  margin-top: 0;
-}
-
-.install-app-details {
-  min-width: 0;
+.install-app-primary {
+  display: grid;
+  gap: 8px;
+  align-content: start;
 }
 
 .install-app-primary h2 {
   font-size: 1.5rem;
-}
-
-.install-app-summary {
-  color: var(--muted-text);
-}
-
-.install-app-preview .install-app-description {
-  margin-top: 14px;
+  margin: 0;
 }
 
 .install-app-description {
-  font-size: 1.05rem;
   line-height: 1.5;
   max-width: 60ch;
 }
@@ -59,10 +59,8 @@
 }
 
 .install-app-metadata dt {
-  color: var(--muted-text);
   font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -71,24 +69,35 @@
   white-space: pre-line;
 }
 
-.install-device-question {
-  border-top: 1px solid var(--border-color);
-  margin-top: 20px;
-  padding-top: 20px;
+.install-notice {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--primary-color);
+  border-radius: 6px;
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.install-store-note {
+  font-size: 0.9rem;
+}
+
+/* Overrides the column layout style.css gives every form */
+.content form.install-device-grid,
+.content form.install-refresh-form {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 12px;
 }
 
 .content form.install-device-grid {
   align-items: stretch;
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
   gap: 16px;
-  width: 100%;
 }
 
+/* One button per device: name, display size, then the app's preview at that size */
 .install-device-option {
-  align-items: center;
-  appearance: none;
   background: var(--surface-subtle);
   border: 1px solid var(--border-color);
   border-radius: 12px;
@@ -96,23 +105,17 @@
   cursor: pointer;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 14px;
-  flex: 0 0 auto;
-  max-width: min(100%, 240px);
   min-width: 190px;
-  min-height: 100%;
+  max-width: min(100%, 240px);
   padding: 18px;
   position: relative;
-  text-align: center;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
-  width: fit-content;
 }
 
 .install-device-option:not(:disabled):hover,
 .install-device-option:not(:disabled):focus-visible {
   border-color: var(--primary-color);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 25%, transparent);
-  transform: translateY(-1px);
 }
 
 .install-device-option:disabled {
@@ -121,24 +124,35 @@
 }
 
 .install-device-option.is-installed {
-  border-color: color-mix(in srgb, var(--border-color) 80%, #c58a0b 20%);
-  /* Room for the Installed badge above the device name */
-  padding-top: 38px;
+  padding-top: 38px; /* room for the Installed badge */
 }
 
 .install-device-installed {
   background: color-mix(in srgb, var(--surface-bg) 84%, #c58a0b 16%);
   border-radius: 999px;
-  color: var(--page-text);
   font-size: 0.72rem;
   font-weight: 650;
-  line-height: 1.2;
   padding: 3px 8px;
   position: absolute;
   right: 10px;
   top: 10px;
 }
 
+.install-device-details {
+  display: grid;
+  gap: 4px;
+}
+
+.install-device-details > strong {
+  font-size: 1.15rem;
+}
+
+.install-device-details > span,
+.install-device-incompatible {
+  font-size: 0.85rem;
+}
+
+/* Width and aspect ratio are set per device in the template */
 .install-device-screen {
   align-items: center;
   background: #080808;
@@ -146,7 +160,7 @@
   border-radius: 8px;
   display: flex;
   justify-content: center;
-  margin-block: auto;
+  margin-block: auto; /* keeps previews level across cards */
   max-width: 100%;
   overflow: hidden;
 }
@@ -154,7 +168,6 @@
 .install-device-screen img {
   height: 100%;
   image-rendering: pixelated;
-  object-fit: contain;
   width: 100%;
 }
 
@@ -162,39 +175,6 @@
   color: #aaa;
   font-size: 0.8rem;
   padding: 12px;
-  text-align: center;
-}
-
-.install-device-details {
-  align-items: center;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  text-align: center;
-  width: 100%;
-}
-
-.install-device-details > strong {
-  font-size: 1.15rem;
-}
-
-.install-device-details > span {
-  color: var(--muted-text);
-  font-size: 0.85rem;
-}
-
-.install-device-incompatible {
-  color: var(--muted-text);
-  font-size: 0.85rem;
-  text-align: center;
-}
-
-@media (max-width: 480px) {
-  .install-device-option {
-    max-width: none;
-    padding: 14px;
-    width: 100%;
-  }
 }
 
 @media (max-width: 720px) {
@@ -204,33 +184,10 @@
   }
 }
 
-.install-notice {
-  background: var(--surface-subtle);
-  border: 1px solid var(--border-color);
-  border-left: 4px solid var(--primary-color);
-  border-radius: 6px;
-  margin-top: 20px;
-  padding: 12px 16px;
-}
-
-.install-notice p {
-  margin: 0 0 10px;
-}
-
-.install-store-note {
-  color: var(--muted-text);
-  font-size: 0.9rem;
-  margin-top: 16px;
-}
-
-.content form.install-refresh-form {
-  align-items: center;
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.install-refresh-status {
-  color: var(--muted-text);
+@media (max-width: 480px) {
+  .install-device-option {
+    max-width: none;
+    padding: 14px;
+    width: 100%;
+  }
 }
