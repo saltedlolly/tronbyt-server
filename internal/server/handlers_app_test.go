@@ -239,7 +239,7 @@ func TestHandleCommunityAppInstallGetWithoutDevicesOffersDeviceCreation(t *testi
 	s.handleCommunityAppInstallGet(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	assert.Contains(t, rr.Body.String(), "You need to create a device before adding an app.")
+	assert.Contains(t, rr.Body.String(), "You need to set up a Tronbyt device before adding an app.")
 	assert.Contains(t, rr.Body.String(), `href="/devices/create"`)
 	assert.Contains(t, rr.Body.String(), "Create Device")
 	assert.NotContains(t, rr.Body.String(), `method="post"`)

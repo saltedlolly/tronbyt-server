@@ -2753,8 +2753,8 @@
   "This app is not compatible with Square displays.": {
     "other": "Diese App ist nicht mit quadratischen Displays kompatibel."
   },
-  "You need to create a device before adding an app.": {
-    "other": "Sie müssen ein Gerät anlegen, bevor Sie eine App hinzufügen können."
+  "You need to set up a Tronbyt device before adding an app.": {
+    "other": "Sie müssen ein Tronbyt-Gerät einrichten, bevor Sie eine App hinzufügen können."
   },
   "Create Device": {
     "other": "Gerät anlegen"
