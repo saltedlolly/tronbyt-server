@@ -490,7 +490,8 @@ func (s *Server) routes() {
 	s.Router.HandleFunc("POST /devices/{id}/addapp", s.RequireLogin(s.RequireDevice(s.handleAddAppPost)))
 	s.Router.HandleFunc("GET /integrations/apps-viewer/connect", s.RequireLogin(s.handleAppsViewerConnection))
 	s.Router.HandleFunc("GET /apps/{app}/install", s.RequireLogin(s.handleCommunityAppInstallGet))
-	s.Router.HandleFunc("POST /apps/{app}/install", s.RequireLogin(s.handleCommunityAppInstallPost))
+	// Anything can link to the install page, so installing also checks that the click came from this server
+	s.Router.Handle("POST /apps/{app}/install", http.NewCrossOriginProtection().Handler(s.RequireLogin(s.handleCommunityAppInstallPost)))
 
 	s.Router.HandleFunc("POST /devices/{id}/{iname}/delete", s.RequireLogin(s.RequireDevice(s.RequireApp(s.handleDeleteApp))))
 	s.Router.HandleFunc("GET /devices/{id}/{iname}/config", s.RequireLogin(s.RequireDevice(s.RequireApp(s.handleConfigAppGet))))

@@ -141,6 +141,23 @@ func TestHandleCommunityAppInstallGet(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(rr.Body.String(), `class="install-device-installed">Installed</span>`))
 	assert.NotContains(t, rr.Body.String(), "Add Solar Beams to which device?")
 	assert.NotContains(t, rr.Body.String(), "Community App")
+	assert.Contains(t, rr.Body.String(), "Add to Kitchen")
+	assert.Contains(t, rr.Body.String(), `alt="Solar Beams preview on Kitchen"`)
+
+	// The page is translated, including the device names placed inside sentences
+	req = httptest.NewRequest(http.MethodGet, "/apps/solarbeams/install", nil)
+	req.Header.Set("Accept-Language", "de")
+	req.SetPathValue("app", "solarbeams")
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	rr = httptest.NewRecorder()
+
+	s.handleCommunityAppInstallGet(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), "Zu welchem Gerät hinzufügen?")
+	assert.Contains(t, rr.Body.String(), "Zu Kitchen hinzufügen")
+	assert.Contains(t, rr.Body.String(), `alt="Vorschau von Solar Beams auf Kitchen"`)
+	assert.Contains(t, rr.Body.String(), "Quadratisch")
 }
 
 // The install page links back to the app's page in the App Viewer, built from APPS_VIEWER_URL only, and shows its
@@ -290,43 +307,35 @@ func TestHandleCommunityAppInstallShowsIncompatibleSquareDevice(t *testing.T) {
 	assert.NotContains(t, rr.Body.String(), `.requestSubmit()`)
 }
 
+func TestCommunityAppInstallPostRejectsCrossSiteRequests(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/apps/clock/install", strings.NewReader("device_id=kitchen"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	rr := httptest.NewRecorder()
+
+	s.Router.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+}
+
 func TestHandleAppsViewerConnection(t *testing.T) {
 	s := newTestServer(t)
 	s.Config.AppsViewerURL = "https://viewer.example/apps/"
 
 	t.Run("redirects a valid request to the configured viewer", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?protocol=1&state=0123456789abcdef", nil)
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?state=0123456789abcdef", nil)
 		rr := httptest.NewRecorder()
 
 		s.handleAppsViewerConnection(rr, req)
 
 		require.Equal(t, http.StatusSeeOther, rr.Code)
 		assert.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
-		assert.Equal(t, "https://viewer.example/apps/?protocol=1&state=0123456789abcdef&tronbyt_connection=confirmed", rr.Header().Get("Location"))
-	})
-
-	t.Run("rejects a request without a protocol", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?state=0123456789abcdef", nil)
-		rr := httptest.NewRecorder()
-
-		s.handleAppsViewerConnection(rr, req)
-
-		assert.Equal(t, http.StatusBadRequest, rr.Code)
-		assert.Contains(t, rr.Body.String(), "Unsupported App Viewer protocol")
-	})
-
-	t.Run("rejects an unsupported protocol", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?protocol=2&state=0123456789abcdef", nil)
-		rr := httptest.NewRecorder()
-
-		s.handleAppsViewerConnection(rr, req)
-
-		assert.Equal(t, http.StatusBadRequest, rr.Code)
-		assert.Contains(t, rr.Body.String(), "Unsupported App Viewer protocol")
+		assert.Equal(t, "https://viewer.example/apps/?state=0123456789abcdef&tronbyt_connection=confirmed", rr.Header().Get("Location"))
 	})
 
 	t.Run("rejects an invalid state", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?protocol=1&state=too-short", nil)
+		req := httptest.NewRequest(http.MethodGet, "/integrations/apps-viewer/connect?state=too-short", nil)
 		rr := httptest.NewRecorder()
 
 		s.handleAppsViewerConnection(rr, req)
@@ -344,7 +353,7 @@ func TestAppsViewerCallbackRequiresHTTPSForPublicHosts(t *testing.T) {
 		"http://viewer.local:8888/app-viewer/",
 		"http://viewer.home.arpa:8888/app-viewer/",
 		"http://127.0.0.1:8888/app-viewer/",
-		"http://192.168.1.78:8888/app-viewer/",
+		"http://192.168.1.20:8888/app-viewer/",
 		"http://[::1]:8888/app-viewer/",
 		"http://[fd00::20]:8888/app-viewer/",
 	} {
@@ -391,7 +400,7 @@ func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
 		},
 	}
 
-	connectPath := "/integrations/apps-viewer/connect?protocol=1&state=0123456789abcdef"
+	connectPath := "/integrations/apps-viewer/connect?state=0123456789abcdef"
 	response, err := client.Get(testServer.URL + connectPath)
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
@@ -412,7 +421,7 @@ func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusSeeOther, response.StatusCode)
-	assert.Equal(t, "https://viewer.example/apps/?protocol=1&state=0123456789abcdef&tronbyt_connection=confirmed", response.Header.Get("Location"))
+	assert.Equal(t, "https://viewer.example/apps/?state=0123456789abcdef&tronbyt_connection=confirmed", response.Header.Get("Location"))
 }
 
 func TestHandleCommunityAppInstallPost(t *testing.T) {

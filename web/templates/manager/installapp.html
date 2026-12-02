@@ -125,7 +125,7 @@
                 <span class="install-device-installed">{{ t $.Localizer "Installed" }}</span>
                 {{ end }}
                 <span class="install-device-details">
-                    <strong><i class="fa-solid fa-display" aria-hidden="true"></i> {{ t $.Localizer "Add to" }} {{ .Name }}</strong>
+                    <strong><i class="fa-solid fa-display" aria-hidden="true"></i> {{ t $.Localizer "Add to {{.Name}}" (dict "Name" .Name) }}</strong>
                     <span>{{ t $.Localizer .DisplayLabel }}</span>
                 </span>
                 <span class="install-device-screen"
@@ -133,7 +133,7 @@
                              aspect-ratio: {{ .DisplayWidth }} / {{ .DisplayHeight }}">
                     {{ if .PreviewURL }}
                     <img src="{{ .PreviewURL }}"
-                         alt="{{ $.AppMetadata.Name }} preview on {{ .Name }}">
+                         alt="{{ t $.Localizer "{{.App}} preview on {{.Device}}" (dict "App" $.AppMetadata.Name "Device" .Name) }}">
                 {{ else }}
                     <span class="install-preview-unavailable">
                     {{ if .Compatible }}{{ t $.Localizer "Preview unavailable" }}{{ else }}{{ t $.Localizer "Incompatible" }}{{ end }}
